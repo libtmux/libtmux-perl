@@ -123,9 +123,10 @@ jobs:
           install-modules-args: --top-level-phase configure,runtime,test,develop
       - name: Build tmux ${{ matrix.tmux }} outside the test loop
         id: tmux
-        uses: libtmux/.github/actions/build-tmux@30f81842b1e639ea4e25f93f1f2543504178e228
+        uses: libtmux/setup-tmux@96c8f0d575eae62d1c3419ef919b69ecc43f3cac # v0.1.0
         with:
-          ref: ${{ matrix.tmux }}
+          version: ${{ matrix.tmux }}
+          add-to-path: false
       - name: Qualify owned real tmux, workspace and example workflows
         env:
           TMUX_VERSION: ${{ matrix.tmux }}
@@ -160,9 +161,10 @@ jobs:
           install-modules-args: --top-level-phase configure,runtime,test,develop
       - name: Build tmux 3.8 outside the test loop
         id: tmux
-        uses: libtmux/.github/actions/build-tmux@30f81842b1e639ea4e25f93f1f2543504178e228
+        uses: libtmux/setup-tmux@96c8f0d575eae62d1c3419ef919b69ecc43f3cac # v0.1.0
         with:
-          ref: '3.8'
+          version: '3.8'
+          add-to-path: false
       - name: Provision a verified installer and external consumer runtime
         run: |
           mkdir -p .cache

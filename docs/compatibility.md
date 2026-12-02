@@ -17,10 +17,10 @@ What CI runs:
 - Releases in between are supported without cells of their own.
 - A missing or skipped cell counts as unverified.
 
-CI builds each tmux release with the shared
-[build-tmux action](https://github.com/libtmux/.github/tree/30f81842b1e639ea4e25f93f1f2543504178e228/actions/build-tmux),
-which checks the official release archive against a pinned SHA-256 before it
-builds. The check compares each binary's reported version with its release.
+CI installs each tmux release with
+[libtmux/setup-tmux](https://github.com/libtmux/setup-tmux) (`v0.1.0`), which
+uses verified prebuilt binaries when available or compiles pinned source
+archives. The check compares each binary's reported version with its release.
 
 Run the compatibility check:
 
