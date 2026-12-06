@@ -1,6 +1,6 @@
 Revision history for LibTmux-Workspace
 
-Unreleased
+0.004  2026-12-06
     - Delegate default server selection in libtmux-workspace load to LibTmux::Server->new when neither --socket-path nor --socket-name is passed.
 
 0.003  2026-11-13

@@ -21,7 +21,7 @@ if (-d 'lib') {
                     while ($source =~
                         /^package\s+(LibTmux(?:::[A-Za-z0-9_]+)*)\s*[;{]/mg)
                     {
-                        $provides{$1} = {file => $file, version => '0.003'};
+                        $provides{$1} = {file => $file, version => '0.004'};
                     }
                 }
             }
@@ -32,7 +32,7 @@ if (-d 'lib') {
 
 WriteMakefile(
     NAME             => 'LibTmux::Workspace',
-    VERSION          => '0.003',
+    VERSION          => '0.004',
     ABSTRACT         => 'Versioned workspace configuration for tmux',
     AUTHOR           => 'libtmux contributors',
     LICENSE          => 'mit',

@@ -124,4 +124,6 @@ qr/outcome is uncertain.*LibTmux-Workspace.*accepted earlier: LibTmux-0\.002/s,
         'malformed token fails before HTTP dispatch');
     T2->is($attempts, 0, 'invalid credentials cannot submit a request');
 }
+
+# verify candidate 0.004 upload rehearsal
 T2->done_testing;

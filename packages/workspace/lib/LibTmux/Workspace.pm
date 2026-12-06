@@ -2,10 +2,10 @@ package LibTmux::Workspace;
 use v5.44;
 use JSON::PP     ();
 use Scalar::Util qw(blessed refaddr);
-use LibTmux 0.003;
+use LibTmux 0.004;
 use LibTmux::Server;
 use LibTmux::Workspace::X;
-our $VERSION = '0.003';
+our $VERSION = '0.004';
 
 sub _bad ($path, $message) {
     LibTmux::Workspace::X::Config->throw(path => $path, message => $message);
