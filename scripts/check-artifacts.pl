@@ -32,11 +32,14 @@ my @evidence;
 sub run ($cwd, @argv) {
     my $old = getcwd();
     chdir $cwd or die $!;
+    my %env = (PERL5LIB => "$prefix/lib/perl5:$root/local/lib/perl5");
+    $env{HARNESS_OPTIONS} = 'j4'
+        if @argv == 2 && $argv[0] eq 'make' && $argv[1] eq 'test';
     my $result = LibTmux::Transport->run(
         argv       => \@argv,
         timeout    => 25,
         max_output => 8 * 1024 * 1024,
-        env        => {PERL5LIB => "$prefix/lib/perl5:$root/local/lib/perl5"}
+        env        => \%env
     );
     chdir $old or die $!;
     print {$log} join(' ', @argv), "\n", $result->stdout, $result->stderr;
