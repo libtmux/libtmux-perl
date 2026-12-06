@@ -10,11 +10,15 @@ use Getopt::Long qw(GetOptions);
 # run reuses it while it exists.
 #
 #   perl scripts/provision-consumer/provision-consumer.pl [--cpm PATH] [--cache DIR]
-my $root  = "$FindBin::Bin/../..";
-my $cpm   = "$root/.cache/cpm";
-my $cache = "$root/.cache";
-GetOptions('cpm=s' => \$cpm, 'cache=s' => \$cache)
-    or die "Usage: provision-consumer.pl [--cpm PATH] [--cache DIR]\n";
+my $root    = "$FindBin::Bin/../..";
+my $cpm     = "$root/.cache/cpm";
+my $cache   = "$root/.cache";
+my $workers = undef;
+GetOptions('cpm=s' => \$cpm, 'cache=s' => \$cache, 'workers=i' => \$workers)
+    or die
+    "Usage: provision-consumer.pl [--cpm PATH] [--cache DIR] [--workers N]\n";
+die "workers must be a positive integer\n"
+    if defined($workers) && $workers < 1;
 my $record = "$cache/consumer-prefix";
 my $prefix;
 
@@ -30,11 +34,19 @@ unless (defined $prefix) {
     close $out or die "$record: $!\n";
 }
 chdir $root or die "$root: $!\n";
-system(
-    $^X,               $cpm,
-    'install',         '--local-lib-contained',
-    $prefix,           '--final-install',
-    'runtime',         'Future@0.54',
-    'IO::Async@0.805', 'IO::Async::Loop::Ppoll@0.10',
-    'IO::Ppoll@0.14',  'Future::AsyncAwait@0.71',
-) == 0 or die "cpm install failed with status $?\n";
+my @args = (
+    $^X,
+    $cpm,
+    'install',
+    (defined($workers) ? ('--workers', $workers) : ()),
+    '--local-lib-contained',
+    $prefix,
+    '--final-install',
+    'runtime',
+    'Future@0.54',
+    'IO::Async@0.805',
+    'IO::Async::Loop::Ppoll@0.10',
+    'IO::Ppoll@0.14',
+    'Future::AsyncAwait@0.71',
+);
+system(@args) == 0 or die "cpm install failed with status $?\n";

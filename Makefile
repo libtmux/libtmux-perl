@@ -1,4 +1,5 @@
 PERL ?= perl
+PROVE_JOBS ?= 4
 PACKAGES := core async workspace
 LOCAL_LIB := $(CURDIR)/local/lib/perl5
 LIBS := -I"$(LOCAL_LIB)" $(foreach package,$(PACKAGES),-Ipackages/$(package)/lib)
@@ -32,7 +33,7 @@ check-pod:
 	@$(PERL) scripts/check-pod.pl
 
 unit:
-	@$(CLEAN_ENV) prove $(LIBS) -Iscripts/lib scripts/t/*.t scripts/*/tests/*.t packages/core/t/unit/*.t packages/async/t/unit/*.t packages/workspace/t/unit/*.t
+	@$(CLEAN_ENV) prove -j$(PROVE_JOBS) $(LIBS) -Iscripts/lib scripts/t/*.t scripts/*/tests/*.t packages/core/t/unit/*.t packages/async/t/unit/*.t packages/workspace/t/unit/*.t
 
 integration:
 	@set -eu; for suite in packages/core/t/integration/*.t packages/async/t/integration/*.t packages/workspace/t/integration/*.t; do \

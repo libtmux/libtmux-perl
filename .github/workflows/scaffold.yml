@@ -5,22 +5,131 @@ on:
     branches: [master]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      candidate-tag:
+        description: Proposed decimal-version tag to inspect against built archives
+        required: false
+        type: string
+        default: ''
+      check-tag:
+        description: Verify tag annotation, SHA, and master ancestry
+        required: false
+        type: boolean
+        default: false
+      run-release-inspect:
+        description: Run release archive inspection inside native-artifacts
+        required: false
+        type: boolean
+        default: false
     outputs:
       archive-id:
         description: Exact native archives verified by this run
         value: ${{ jobs.native-artifacts.outputs.archive-id }}
+      code-changed:
+        description: Whether code, tests, or packaging files changed
+        value: ${{ jobs.changes.outputs.code }}
+      release-changed:
+        description: Whether release scripts or workflows changed
+        value: ${{ jobs.changes.outputs.release }}
 
 permissions:
   contents: read
 
 concurrency:
   group: perl-checks-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_name != 'master' }}
 
 jobs:
+  changes:
+    name: Classify changed files
+    if: github.repository == 'libtmux/libtmux-perl'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.classify.outputs.code }}
+      deps: ${{ steps.classify.outputs.deps }}
+      release: ${{ steps.classify.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Classify changed paths
+        id: classify
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          code=false
+          deps=false
+          release=false
+
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            code=true
+            deps=true
+            release=true
+          elif ! git rev-parse --verify --quiet HEAD^1 >/dev/null; then
+            code=true
+            deps=true
+            release=true
+          else
+            mapfile -t changed < <(git diff --name-only HEAD^1 HEAD)
+            if [[ ${#changed[@]} -eq 0 ]]; then
+              code=true
+              deps=true
+              release=true
+            fi
+            for path in "${changed[@]}"; do
+              case "$path" in
+                docs/*|.github/workflows/docs.yml|.github/example-width.toml|.github/*.md|README.md|CHANGELOG.md|assets/*)
+                  ;;
+                *)
+                  code=true
+                  ;;
+              esac
+              case "$path" in
+                cpanfile|packages/*/cpanfile|packages/*/Makefile.PL|scripts/dependency-profile.pl|.github/workflows/scaffold.yml)
+                  deps=true
+                  ;;
+              esac
+              case "$path" in
+                scripts/release.pl|scripts/lib/LibTmuxRelease.pm|scripts/release/*|scripts/t/release.t|.github/workflows/release.yml|.github/workflows/scaffold.yml)
+                  release=true
+                  ;;
+              esac
+            done
+          fi
+
+          {
+            echo "code=$code"
+            echo "deps=$deps"
+            echo "release=$release"
+          } >> "$GITHUB_OUTPUT"
+          echo "Classified paths: code=$code deps=$deps release=$release"
+
+  docs-checks:
+    name: Docs and whitespace checks
+    needs: changes
+    if: github.repository == 'libtmux/libtmux-perl' && needs.changes.outputs.code == 'false'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check example width
+        uses: libtmux/.github/actions/check-example-width@bd3bae79572512da032287202d74c8da03b5967b
+      - name: Check instruction symlink and whitespace
+        run: |
+          test -L CLAUDE.md
+          test "$(readlink CLAUDE.md)" = AGENTS.md
+          git diff --check
+
   dependency-versions:
     name: Direct dependency versions / ${{ matrix.profile }}
-    if: github.repository == 'libtmux/libtmux-perl'
+    needs: changes
+    if: github.repository == 'libtmux/libtmux-perl' && needs.changes.outputs.deps == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     strategy:
@@ -44,12 +153,16 @@ jobs:
       - name: Provision the selected dependencies outside test loops
         run: |
           mkdir -p .cache
-          curl --fail --silent --show-error --location --output .cache/cpm https://github.com/skaji/cpm/releases/download/v1.1.6/cpm
-          printf '%s  %s\n' 2f85dea9272722d518297a3baa13a85ac7a9bbb18c0b529bd29eb7ccbf23c734 .cache/cpm | sha256sum --check
-          perl .cache/cpm install --workers 2 --local-lib-contained .cache/dependency-bootstrap Module::CPANfile@1.1004
+          cpm_bin=$(find "$(dirname "${RUNNER_WORKSPACE:-/home/runner/work/libtmux-perl}")/_actions/shogo82148/actions-setup-perl" -name cpm -type f 2>/dev/null | head -n 1 || true)
+          if [[ -z "$cpm_bin" ]]; then
+            curl --fail --silent --show-error --location --output .cache/cpm https://github.com/skaji/cpm/releases/download/v1.1.6/cpm
+            printf '%s  %s\n' 2f85dea9272722d518297a3baa13a85ac7a9bbb18c0b529bd29eb7ccbf23c734 .cache/cpm | sha256sum --check
+            cpm_bin=.cache/cpm
+          fi
+          perl "$cpm_bin" install --workers 4 --local-lib-contained .cache/dependency-bootstrap Module::CPANfile@1.1004
           perl -I.cache/dependency-bootstrap/lib/perl5 scripts/dependency-profile.pl generate .cache/dependency-profile '${{ matrix.profile }}'
           test ! -e local
-          perl .cache/cpm install --workers 2 --local-lib-contained local --reinstall --cpanfile .cache/dependency-profile/cpanfile --snapshot /dev/null --show-build-log-on-failure
+          perl "$cpm_bin" install --workers 4 --local-lib-contained local --reinstall --cpanfile .cache/dependency-profile/cpanfile --snapshot /dev/null --show-build-log-on-failure
       - name: Verify loaded versions and run the native unit suites
         env:
           PERL5LIB: local/lib/perl5
@@ -64,11 +177,12 @@ jobs:
           path: .cache/dependency-profile/
           retention-days: 7
 
-  scaffold:
-    name: Metadata, units, POD and generated checks
-    if: github.repository == 'libtmux/libtmux-perl'
+  verify:
+    name: Checks, units, POD and tmux (3.3a, 3.8)
+    needs: changes
+    if: github.repository == 'libtmux/libtmux-perl' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -88,6 +202,18 @@ jobs:
           install-modules-with: cpm
           install-modules-args: >-
             --top-level-phase configure,runtime,test,develop
+      - name: Install tmux 3.3a outside the test loop
+        id: tmux_33a
+        uses: libtmux/setup-tmux@96c8f0d575eae62d1c3419ef919b69ecc43f3cac # v0.1.0
+        with:
+          version: '3.3a'
+          add-to-path: false
+      - name: Install tmux 3.8 outside the test loop
+        id: tmux_38
+        uses: libtmux/setup-tmux@96c8f0d575eae62d1c3419ef919b69ecc43f3cac # v0.1.0
+        with:
+          version: '3.8'
+          add-to-path: false
       - name: Check all distributions, documentation, and units
         run: make check
       - name: Inject child exit at the blocking wait boundary
@@ -96,89 +222,105 @@ jobs:
           make check-async-wakeup
       - name: Export native declarations from the exact source revision
         run: perl scripts/export-api.pl --revision "$GITHUB_SHA" --exporter-revision "$GITHUB_SHA" --output .cache/native-api.json
+      - name: Qualify owned real tmux (3.3a and 3.8), workspace and example workflows
+        env:
+          TMUX_33A: ${{ steps.tmux_33a.outputs.binary }}
+          TMUX_38: ${{ steps.tmux_38.outputs.binary }}
+        run: perl scripts/compatibility/compatibility.pl "3.3a=$TMUX_33A" "3.8=$TMUX_38"
       - name: Check the instruction link and whitespace
+        if: always()
         run: |
           test -L CLAUDE.md
           test "$(readlink CLAUDE.md)" = AGENTS.md
           git diff --check
           git diff --exit-code
-
-  linux-tmux:
-    name: Linux Perl 5.44.0 / tmux ${{ matrix.tmux }}
-    if: github.repository == 'libtmux/libtmux-perl'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    strategy:
-      fail-fast: false
-      matrix:
-        tmux: ['3.3a', '3.8']
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: shogo82148/actions-setup-perl@eebc5c886de14ebbfcd2493d49a12007d2c30477 # v1.44.5
-        with:
-          perl-version: '5.44.0'
-          install-modules-with: cpm
-          install-modules-args: --top-level-phase configure,runtime,test,develop
-      - name: Build tmux ${{ matrix.tmux }} outside the test loop
-        id: tmux
-        uses: libtmux/setup-tmux@96c8f0d575eae62d1c3419ef919b69ecc43f3cac # v0.1.0
-        with:
-          version: ${{ matrix.tmux }}
-          add-to-path: false
-      - name: Qualify owned real tmux, workspace and example workflows
-        env:
-          TMUX_VERSION: ${{ matrix.tmux }}
-          TMUX_BINARY: ${{ steps.tmux.outputs.binary }}
-        run: perl scripts/compatibility/compatibility.pl "$TMUX_VERSION=$TMUX_BINARY"
-      - name: Retain per-cell qualification evidence
+      - name: Retain compatibility qualification evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux-tmux-${{ matrix.tmux }}
+          name: linux-tmux-compatibility
           path: .cache/compatibility/
           retention-days: 7
-      - name: Verify no source changes
-        if: always()
-        run: git diff --check
 
   native-artifacts:
     name: Installed native archives
-    if: github.repository == 'libtmux/libtmux-perl'
+    needs: changes
+    if: github.repository == 'libtmux/libtmux-perl' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     outputs:
       archive-id: ${{ steps.archives.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.check-tag && github.sha || '' }}
+          fetch-depth: ${{ inputs.check-tag && 0 || 1 }}
           persist-credentials: false
       - uses: shogo82148/actions-setup-perl@eebc5c886de14ebbfcd2493d49a12007d2c30477 # v1.44.5
+        id: perl
         with:
           perl-version: '5.44.0'
           install-modules-with: cpm
           install-modules-args: --top-level-phase configure,runtime,test,develop
-      - name: Build tmux 3.8 outside the test loop
+      - name: Install tmux 3.8 outside the test loop
         id: tmux
         uses: libtmux/setup-tmux@96c8f0d575eae62d1c3419ef919b69ecc43f3cac # v0.1.0
         with:
           version: '3.8'
           add-to-path: false
+      - name: Cache external consumer runtime dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.perl-cpm
+          key: perl-consumer-${{ runner.os }}-${{ steps.perl.outputs.perl-hash }}-${{ hashFiles('scripts/provision-consumer/provision-consumer.pl') }}
       - name: Provision a verified installer and external consumer runtime
         run: |
           mkdir -p .cache
-          curl --fail --silent --show-error --location --output .cache/cpm https://github.com/skaji/cpm/releases/download/v1.1.6/cpm
-          printf '%s  %s\n' 2f85dea9272722d518297a3baa13a85ac7a9bbb18c0b529bd29eb7ccbf23c734 .cache/cpm | sha256sum --check
-          perl scripts/provision-consumer/provision-consumer.pl
+          cpm_bin=$(find "$(dirname "${RUNNER_WORKSPACE:-/home/runner/work/libtmux-perl}")/_actions/shogo82148/actions-setup-perl" -name cpm -type f 2>/dev/null | head -n 1 || true)
+          if [[ -z "$cpm_bin" ]]; then
+            curl --fail --silent --show-error --location --output .cache/cpm https://github.com/skaji/cpm/releases/download/v1.1.6/cpm
+            printf '%s  %s\n' 2f85dea9272722d518297a3baa13a85ac7a9bbb18c0b529bd29eb7ccbf23c734 .cache/cpm | sha256sum --check
+            cpm_bin=.cache/cpm
+          fi
+          perl scripts/provision-consumer/provision-consumer.pl --cpm "$cpm_bin" --workers 4
       - name: Build and install exact archives, then execute installed consumers
         env:
           TMUX_BINARY: ${{ steps.tmux.outputs.binary }}
         run: |
           make artifacts
           prefix=$(cat .cache/consumer-prefix)
-          perl scripts/run-examples.pl --installed "$prefix"
           perl scripts/compatibility/compatibility.pl --installed "$prefix" "3.8=$TMUX_BINARY"
+      - name: Validate tag, source, package metadata and exact archive bytes
+        if: inputs.run-release-inspect
+        env:
+          RELEASE_TAG: ${{ inputs.candidate-tag }}
+          CHECK_TAG: ${{ inputs.check-tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$CHECK_TAG" == "true" ]]; then
+            git fetch --no-tags origin master:refs/remotes/origin/master
+          fi
+          source_commit=$(git rev-parse HEAD)
+          if [[ -z "$RELEASE_TAG" ]]; then
+            RELEASE_TAG="v$(perl -Ipackages/core/lib -MLibTmux -e 'print $LibTmux::VERSION')"
+          fi
+          args=()
+          if [[ "$CHECK_TAG" == "true" ]]; then
+            args+=(--check-tag)
+          fi
+          mkdir -p .cache/release
+          perl scripts/release.pl --tag "$RELEASE_TAG" --source "$source_commit" \
+            --artifacts .cache/artifacts "${args[@]}" > .cache/release/plan.json
+          cat .cache/release/plan.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain the inspected upload plan
+        if: inputs.run-release-inspect
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cpan-release-plan
+          path: .cache/release/plan.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Verify no source changes
         if: always()
         run: git diff --check
@@ -192,3 +334,43 @@ jobs:
             .cache/artifacts/
             .cache/compatibility/
           retention-days: 30
+
+  required:
+    name: required
+    if: ${{ !cancelled() && !inputs.run-release-inspect }}
+    needs: [changes, docs-checks, dependency-versions, verify, native-artifacts]
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Verify planned checks succeeded
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CODE_CHANGED: ${{ needs.changes.outputs.code }}
+          DEPS_CHANGED: ${{ needs.changes.outputs.deps }}
+          DOCS_RESULT: ${{ needs.docs-checks.result }}
+          DEPS_RESULT: ${{ needs.dependency-versions.result }}
+          VERIFY_RESULT: ${{ needs.verify.result }}
+          ARTIFACTS_RESULT: ${{ needs.native-artifacts.result }}
+        run: |
+          set -euo pipefail
+          if [[ "$CHANGES_RESULT" != "success" ]]; then
+            echo "::error::changes job did not succeed ($CHANGES_RESULT)" >&2
+            exit 1
+          fi
+          for pair in \
+            "docs-checks:$DOCS_RESULT:$([[ "$CODE_CHANGED" == "false" ]] && echo required || echo optional)" \
+            "dependency-versions:$DEPS_RESULT:$([[ "$DEPS_CHANGED" == "true" ]] && echo required || echo optional)" \
+            "verify:$VERIFY_RESULT:$([[ "$CODE_CHANGED" == "true" ]] && echo required || echo optional)" \
+            "native-artifacts:$ARTIFACTS_RESULT:$([[ "$CODE_CHANGED" == "true" ]] && echo required || echo optional)"
+          do
+            IFS=: read -r name result req <<< "$pair"
+            if [[ "$result" == "failure" || "$result" == "cancelled" ]]; then
+              echo "::error::$name finished with $result" >&2
+              exit 1
+            fi
+            if [[ "$req" == "required" && "$result" != "success" ]]; then
+              echo "::error::$name was required but finished with $result" >&2
+              exit 1
+            fi
+          done
+          echo "All required Perl checks passed (code=$CODE_CHANGED deps=$DEPS_CHANGED)."

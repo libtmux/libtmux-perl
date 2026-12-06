@@ -22,11 +22,16 @@ use Time::HiRes  qw(time);
 my $root      = abs_path("$FindBin::Bin/../..");
 my $timeout   = 25;
 my $installed = undef;
+my $jobs      = 4;
 GetOptions(
     'installed=s' => \$installed,
     'root=s'      => \$root,
-    'timeout=i'   => \$timeout
-) or die "Usage: compatibility.pl [--installed PREFIX] VERSION=BINARY...\n";
+    'timeout=i'   => \$timeout,
+    'jobs=i'      => \$jobs
+    )
+    or die
+"Usage: compatibility.pl [--installed PREFIX] [--jobs N] VERSION=BINARY...\n";
+die "jobs must be a positive integer\n" unless defined $jobs && $jobs >= 1;
 my %binary;
 
 for my $pair (@ARGV) {
@@ -79,7 +84,7 @@ sub run_logged ($log, @command) {
     return ($code, time() - $start);
 }
 
-sub qualify ($version, $tmux) {
+sub qualify ($version, $tmux, $cell_jobs) {
     my $reported = text_of($tmux, '-V');
     chomp $reported;
     return {
@@ -119,16 +124,65 @@ sub qualify ($version, $tmux) {
     );
     my @checks;
 
-    for my $index (0 .. $#commands) {
-        my $log = "$logs/$version-$index.log";
-        my ($code, $elapsed) = run_logged($log, $commands[$index]->@*);
-        push @checks,
-            {
-            argv            => $commands[$index],
-            exit_status     => $code,
-            elapsed_seconds => 0 + sprintf('%.4f', $elapsed),
-            evidence        => ".cache/compatibility/$version-$index.log",
-            };
+    if ($cell_jobs <= 1 || @commands <= 1) {
+        for my $index (0 .. $#commands) {
+            my $log = "$logs/$version-$index.log";
+            my ($code, $elapsed) = run_logged($log, $commands[$index]->@*);
+            push @checks,
+                {
+                argv            => $commands[$index],
+                exit_status     => $code,
+                elapsed_seconds => 0 + sprintf('%.4f', $elapsed),
+                evidence        => ".cache/compatibility/$version-$index.log",
+                };
+        }
+    }
+    else {
+        my %active;
+        my @results;
+        my $next  = 0;
+        my $limit = $cell_jobs < @commands ? $cell_jobs : scalar @commands;
+
+        my $spawn = sub ($index) {
+            pipe(my $read, my $write) or die "pipe: $!\n";
+            my $pid = fork() // die "fork: $!\n";
+            if (!$pid) {
+                close $read;
+                my $log = "$logs/$version-$index.log";
+                my ($code, $elapsed) = run_logged($log, $commands[$index]->@*);
+                my $record = {
+                    index           => $index,
+                    argv            => $commands[$index],
+                    exit_status     => $code,
+                    elapsed_seconds => 0 + sprintf('%.4f', $elapsed),
+                    evidence => ".cache/compatibility/$version-$index.log",
+                };
+                print {$write} JSON::PP->new->canonical->encode($record);
+                close $write;
+                POSIX::_exit(0);
+            }
+            close $write;
+            $active{$pid} = [$index, $read];
+        };
+
+        $spawn->($next++) while $next < $limit;
+        while (%active) {
+            my $pid = waitpid(-1, 0);
+            last if $pid <= 0;
+            my $entry = delete $active{$pid} or next;
+            my ($index, $read) = @$entry;
+            my $json = do { local $/; <$read> };
+            close $read;
+            die "worker $index failed to report result\n"
+                unless defined($json) && length($json);
+            push @results, JSON::PP->new->decode($json);
+            $spawn->($next++) if $next < @commands;
+        }
+        @checks = map {
+            my $item = {%$_};
+            delete $item->{index};
+            $item;
+        } sort { $a->{index} <=> $b->{index} } @results;
     }
     my $status = (grep { $_->{exit_status} } @checks) ? 'FAIL' : 'PASS';
     return {
@@ -139,14 +193,16 @@ sub qualify ($version, $tmux) {
     };
 }
 
-my $start = time();
+my $start     = time();
+my $cell_jobs = int($jobs / scalar(keys %binary));
+$cell_jobs = 1 if $cell_jobs < 1;
 my %reader;
 for my $version (sort keys %binary) {
     pipe(my $read, my $write) or die $!;
     my $pid = fork() // die "fork: $!\n";
     if (!$pid) {
         close $read;
-        my $cell = qualify($version, $binary{$version});
+        my $cell = qualify($version, $binary{$version}, $cell_jobs);
         say "$version: $cell->{status}";
         print {$write} JSON::PP->new->canonical->encode($cell);
         close $write;
