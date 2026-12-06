@@ -21,3 +21,5 @@ The L<CPAN distribution|https://metacpan.org/dist/LibTmux> contains this POD
 and the consumer examples. The C<0.x> API can change between releases.
 
 =cut
+
+# ci code-only probe 1
