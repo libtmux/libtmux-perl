@@ -1,6 +1,7 @@
 name: docs
 
 on:
+  pull_request:
   workflow_dispatch:
     inputs:
       source-ref:
@@ -42,7 +43,7 @@ concurrency:
 jobs:
   build:
     if: github.repository == 'libtmux/libtmux-perl'
-    uses: libtmux/docs/.github/workflows/port-docs.yml@6e47aa143726238d3e276161e012073c5d1b08ed
+    uses: libtmux/docs/.github/workflows/port-docs.yml@522e7fd48e8de1b18da8140992315047c4e3862e
     with:
       port: perl
       source-ref: ${{ inputs.source-ref }}
@@ -61,7 +62,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: libtmux/docs/.github/workflows/reusable-deploy.yml@6e47aa143726238d3e276161e012073c5d1b08ed
+    uses: libtmux/docs/.github/workflows/reusable-deploy.yml@522e7fd48e8de1b18da8140992315047c4e3862e
     with:
       path-prefix: perl/${{ matrix.version }}
       artifact: docs-perl-${{ matrix.version }}
