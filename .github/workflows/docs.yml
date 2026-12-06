@@ -49,9 +49,9 @@ jobs:
       source-ref: ${{ inputs.source-ref }}
       version: ${{ inputs.version }}
       version-kind: ${{ inputs.version-kind }}
-      is-default: ${{ inputs.is-default }}
+      is-default: ${{ inputs.is-default == true }}
       resolves-to: ${{ inputs.resolves-to }}
-      publish: ${{ inputs.publish }}
+      publish: ${{ inputs.publish == true }}
 
   publish:
     needs: build
