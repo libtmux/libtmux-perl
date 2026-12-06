@@ -268,10 +268,19 @@ reviewed Perl 5.44 / IO::Async 0.805 backend. Async's live daemon-exit test also
 proves that a new server observes its final pane exiting after executor
 cleanup.
 
-Build or install the supported tmux releases outside all test loops. CI uses the
-shared `build-tmux` action, which checks each release archive against a pinned
-digest before it builds. The compatibility check takes each release and the
-path of its executable, and fails a binary that reports another version.
+Build or install the supported tmux releases outside all test loops. CI uses
+[libtmux/setup-tmux](https://github.com/libtmux/setup-tmux) (`v0.1.0`), which
+installs verified prebuilt binaries when available or compiles pinned source
+archives. The compatibility check takes each release and the path of its
+executable, and fails a binary that reports another version.
+
+To install specific tmux versions (`3.0a`-`3.8`, `preview`, or git refs)
+locally for matrix testing with mise, use
+[libtmux/mise-tmux](https://github.com/libtmux/mise-tmux) (`v0.1.0`):
+
+```console
+$ mise use vfox:libtmux/mise-tmux@3.8
+```
 
 Focused critical tests (inner loop):
 

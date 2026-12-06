@@ -28,6 +28,14 @@ T2->ok(-d $prefix, 'the recorded consumer prefix exists');
 T2->like($prefix, qr/libtmux-perl-consumer-/,
     'the prefix is a temporary directory');
 provision();
+T2->is(
+    system(
+        $^X,       $script,       '--cpm',     $cpm,
+        '--cache', "$root/cache", '--workers', 4
+    ) >> 8,
+    0,
+    'optional --workers flag succeeds'
+);
 open my $calls, '<', "$root/calls" or die $!;
 my @calls = <$calls>;
 T2->is(
@@ -38,6 +46,13 @@ T2->is(
     'cpm installs the pinned runtime modules into the prefix'
 );
 T2->is($calls[1], $calls[0], 'a second run reuses the recorded prefix');
+T2->is(
+    $calls[2],
+    "install --workers 4 --local-lib-contained $prefix --final-install runtime "
+        . "Future\@0.54 IO::Async\@0.805 IO::Async::Loop::Ppoll\@0.10 "
+        . "IO::Ppoll\@0.14 Future::AsyncAwait\@0.71\n",
+    'optional --workers flag forwards to cpm'
+);
 T2->isnt(provision(PROVISION_FAIL => 1),
     0, 'a failed cpm install fails the run');
 unlink "$root/cache/consumer-prefix";
