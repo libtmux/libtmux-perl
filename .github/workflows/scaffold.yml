@@ -153,7 +153,7 @@ jobs:
       - name: Provision the selected dependencies outside test loops
         run: |
           mkdir -p .cache
-          cpm_bin=$(find "${RUNNER_WORKSPACE:-/home/runner/work}/_actions/shogo82148/actions-setup-perl" -name cpm -type f 2>/dev/null | head -n 1 || true)
+          cpm_bin=$(find "$(dirname "${RUNNER_WORKSPACE:-/home/runner/work/libtmux-perl}")/_actions/shogo82148/actions-setup-perl" -name cpm -type f 2>/dev/null | head -n 1 || true)
           if [[ -z "$cpm_bin" ]]; then
             curl --fail --silent --show-error --location --output .cache/cpm https://github.com/skaji/cpm/releases/download/v1.1.6/cpm
             printf '%s  %s\n' 2f85dea9272722d518297a3baa13a85ac7a9bbb18c0b529bd29eb7ccbf23c734 .cache/cpm | sha256sum --check
@@ -276,7 +276,7 @@ jobs:
       - name: Provision a verified installer and external consumer runtime
         run: |
           mkdir -p .cache
-          cpm_bin=$(find "${RUNNER_WORKSPACE:-/home/runner/work}/_actions/shogo82148/actions-setup-perl" -name cpm -type f 2>/dev/null | head -n 1 || true)
+          cpm_bin=$(find "$(dirname "${RUNNER_WORKSPACE:-/home/runner/work/libtmux-perl}")/_actions/shogo82148/actions-setup-perl" -name cpm -type f 2>/dev/null | head -n 1 || true)
           if [[ -z "$cpm_bin" ]]; then
             curl --fail --silent --show-error --location --output .cache/cpm https://github.com/skaji/cpm/releases/download/v1.1.6/cpm
             printf '%s  %s\n' 2f85dea9272722d518297a3baa13a85ac7a9bbb18c0b529bd29eb7ccbf23c734 .cache/cpm | sha256sum --check
