@@ -94,7 +94,7 @@ jobs:
 
   required:
     name: required
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [verify, inspect-upload]
     runs-on: ubuntu-slim
     timeout-minutes: 5
