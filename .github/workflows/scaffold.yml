@@ -337,7 +337,7 @@ jobs:
 
   required:
     name: required
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !inputs.run-release-inspect }}
     needs: [changes, docs-checks, dependency-versions, verify, native-artifacts]
     runs-on: ubuntu-slim
     timeout-minutes: 5
