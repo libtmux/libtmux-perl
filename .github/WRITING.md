@@ -2,8 +2,9 @@
 
 This file adds Perl, POD, and multi-distribution rules to
 [`libtmux/.github/WRITING.md`][org-writing], which governs voice, plain
-CommonMark, 80-column prose wrapping, unwrapped issue and pull-request bodies,
-slop removal, and commit and pull-request format.
+CommonMark, 80-column repository prose wrapping, unwrapped release notes,
+issue, pull-request, and comment bodies, slop removal, and commit and
+pull-request format.
 [CONTRIBUTING.md](CONTRIBUTING.md) governs the development workflow.
 
 State capabilities and limits precisely. Distinguish a scaffold, implemented
