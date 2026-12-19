@@ -234,5 +234,12 @@ indexes releases across all three distributions. State changed defaults and
 incompatibilities with migration guidance, and do not invent versions, release
 dates, compatibility, or publication claims.
 
+A final release entry explains the complete net user-facing delta since the
+previous final release, excluding prereleases (`alpha`, `beta`, `rc`). Fold
+intervening prerelease changes under the final release heading, remove
+superseded prerelease headings, drop prerelease-only churn, and never write a
+promotion stub. See
+[`libtmux/.github` `WRITING.md`](https://github.com/libtmux/.github/blob/main/WRITING.md#changelog-and-release-notes).
+
 [org-writing]: https://github.com/libtmux/.github/blob/main/WRITING.md
 [org-commits]: https://github.com/libtmux/.github/blob/main/WRITING.md#commits-and-pull-requests
