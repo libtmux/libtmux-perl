@@ -42,7 +42,7 @@ T2->is(
     $calls[0],
     "install --local-lib-contained $prefix --final-install runtime "
         . "Future\@0.54 IO::Async\@0.805 IO::Async::Loop::Ppoll\@0.10 "
-        . "IO::Ppoll\@0.14 Future::AsyncAwait\@0.71\n",
+        . "IO::Ppoll\@0.14 Future::AsyncAwait\@0.72\n",
     'cpm installs the pinned runtime modules into the prefix'
 );
 T2->is($calls[1], $calls[0], 'a second run reuses the recorded prefix');
@@ -50,7 +50,7 @@ T2->is(
     $calls[2],
     "install --workers 4 --local-lib-contained $prefix --final-install runtime "
         . "Future\@0.54 IO::Async\@0.805 IO::Async::Loop::Ppoll\@0.10 "
-        . "IO::Ppoll\@0.14 Future::AsyncAwait\@0.71\n",
+        . "IO::Ppoll\@0.14 Future::AsyncAwait\@0.72\n",
     'optional --workers flag forwards to cpm'
 );
 T2->isnt(provision(PROVISION_FAIL => 1),

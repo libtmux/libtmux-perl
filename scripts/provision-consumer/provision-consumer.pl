@@ -47,6 +47,6 @@ my @args = (
     'IO::Async@0.805',
     'IO::Async::Loop::Ppoll@0.10',
     'IO::Ppoll@0.14',
-    'Future::AsyncAwait@0.71',
+    'Future::AsyncAwait@0.72',
 );
 system(@args) == 0 or die "cpm install failed with status $?\n";

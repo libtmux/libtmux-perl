@@ -18,7 +18,7 @@ on 'develop' => sub {
     requires 'IO::Async',              '0.805';
     requires 'IO::Async::Loop::Ppoll', '0.10';
     requires 'IO::Ppoll',              '0.14';
-    requires 'Future::AsyncAwait',     '0.71';
+    requires 'Future::AsyncAwait',     '0.72';
 
     # Core Perl cannot open a PTY; scripts/pty-client/pty-client.pl needs one
     # for the interactive-client integration test.
