@@ -140,7 +140,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: shogo82148/actions-setup-perl@eebc5c886de14ebbfcd2493d49a12007d2c30477 # v1.44.5
+      - uses: shogo82148/actions-setup-perl@5ea674d4659deeadfc66a192e90a239404c012f2 # v1.44.6
         id: perl
         with:
           perl-version: '5.44.0'
@@ -196,7 +196,7 @@ jobs:
           test -n "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Set up Perl and author dependencies
-        uses: shogo82148/actions-setup-perl@eebc5c886de14ebbfcd2493d49a12007d2c30477 # v1.44.5
+        uses: shogo82148/actions-setup-perl@5ea674d4659deeadfc66a192e90a239404c012f2 # v1.44.6
         with:
           perl-version: ${{ steps.perl.outputs.version }}
           install-modules-with: cpm
@@ -256,7 +256,7 @@ jobs:
           ref: ${{ inputs.check-tag && github.sha || '' }}
           fetch-depth: ${{ inputs.check-tag && 0 || 1 }}
           persist-credentials: false
-      - uses: shogo82148/actions-setup-perl@eebc5c886de14ebbfcd2493d49a12007d2c30477 # v1.44.5
+      - uses: shogo82148/actions-setup-perl@5ea674d4659deeadfc66a192e90a239404c012f2 # v1.44.6
         id: perl
         with:
           perl-version: '5.44.0'
