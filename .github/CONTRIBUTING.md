@@ -356,7 +356,7 @@ without a binary is UNVERIFIED. CI runs the same two cells with explicit
 versions. Keep the workflow and development Perl pin aligned when upgrading
 the latest stable versions; do not add intermediate or older-language cells.
 
-Native API export uses PPI 1.291 for declared signatures and Pod::Simple for
+Native API export uses PPI 1.295 for declared signatures and Pod::Simple for
 POD. This author-only parser preserves signatures that B::Deparse lowers into
 argument checks. Exporting without --allow-dirty verifies every public input
 against the selected committed library revision and independently verifies the

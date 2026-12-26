@@ -169,7 +169,7 @@ separate. See [release instructions](RELEASE.md) for versioning, protected
 publication, and PAUSE indexing verification. The `0.x` API can change
 between releases.
 
-PPI 1.291 is an author-only documentation dependency. A native B::Deparse probe
+PPI 1.295 is an author-only documentation dependency. A native B::Deparse probe
 lowered signatures to argument checks and lost authored defaults; PPI retains
 the declared syntax while Pod::Simple parses native documentation. Runtime
 consumers do not load either author parser or formatter. The optional async

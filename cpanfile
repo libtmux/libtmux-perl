@@ -10,7 +10,7 @@ on 'configure' => sub {
 on 'develop' => sub {
 
     # Exact author-tool versions stabilize formatting and API extraction.
-    requires 'PPI',                    '== 1.291';
+    requires 'PPI',                    '== 1.295';
     requires 'Perl::Tidy',             '== 20260826';
     requires 'Test2::V1',              '1.302226';
     requires 'Test::Pod',              '1.52';

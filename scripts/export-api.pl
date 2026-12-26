@@ -1,7 +1,7 @@
 use v5.44;
 use FindBin;
 use lib "$FindBin::Bin/../local/lib/perl5";
-use PPI 1.291;
+use PPI 1.295;
 use Scalar::Util qw(refaddr);
 use Pod::Simple::SimpleTree;
 use JSON::PP       ();
@@ -497,7 +497,7 @@ my $artifact = {
     port             => 'perl',
     repo             => 'libtmux/libtmux-perl',
     revision         => $revision,
-    extractor        => 'Perl PPI 1.291 + Pod::Simple native POD v1',
+    extractor        => 'Perl PPI 1.295 + Pod::Simple native POD v1',
     nativeProvenance => {
         files    => \@files,
         exporter => {
