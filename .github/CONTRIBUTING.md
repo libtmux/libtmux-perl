@@ -403,9 +403,6 @@ $ gh workflow run docs.yml \
   --repo libtmux/libtmux-perl \
   --ref master \
   -f source-ref=master \
-  -f version=latest \
-  -f version-kind=trunk \
-  -F is-default=false \
   -F publish=false
 ```
 
@@ -422,10 +419,10 @@ be used for build-only verification. After repinning, repeat the build with
 `publish=false` and verify its source-bound artifact before authorized
 deployment.
 
-Manual documentation builds accept `trunk`, `tag`, and `alias` versions. The
-publisher uses the `docs` environment and takes `perl/<version>` as its
-prefix; the shared publisher adds the locale. It selects the builder's exact
-artifact through the publication descriptor.
+The site holds one copy of these docs, at
+[libtmux.org/perl](https://libtmux.org/perl/), and publishing replaces it. The
+publisher uses the `docs` environment and writes only that folder. It selects
+the builder's exact artifact through the publication descriptor.
 
 Validate workflow syntax after editing the caller:
 

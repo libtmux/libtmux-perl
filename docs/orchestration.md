@@ -77,7 +77,7 @@ It prints `editor: 2 panes`, `logs: 1 pane` and `side pane: 20 columns`.
 - With no socket argument the program owns a private server. Pass a socket path
   to borrow one.
 
-Constructing a [Server](https://libtmux.org/en/perl/latest/reference/libtmux-server/)
+Constructing a [Server](https://libtmux.org/perl/reference/libtmux-server/)
 records settings without I/O. With neither `socket_path` nor `socket_name`,
 `new` checks `LIBTMUX_SOCKET_PATH`, else `LIBTMUX_SOCKET`, else the socket path
 in `TMUX`, else tmux's default socket. `new_session` starts a daemon when

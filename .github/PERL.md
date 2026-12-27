@@ -163,7 +163,7 @@ The initial indexed release is `0.002`:
 [core](https://metacpan.org/dist/LibTmux),
 [async](https://metacpan.org/dist/LibTmux-Async), and
 [workspace](https://metacpan.org/dist/LibTmux-Workspace). Package metadata
-uses the [Perl documentation homepage](https://libtmux.org/en/perl/) for
+uses the [Perl documentation homepage](https://libtmux.org/perl/) for
 `resources.homepage`, with GitHub repository and bug-tracker resources kept
 separate. See [release instructions](RELEASE.md) for versioning, protected
 publication, and PAUSE indexing verification. The `0.x` API can change

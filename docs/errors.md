@@ -92,7 +92,7 @@ catch ($error) {
 - The path is `pane.where.width.-gte`, and `expected` names the safe decimal
   integer type.
 - Pick recovery from the typed
-  [InvalidFilter](https://libtmux.org/en/perl/latest/reference/libtmux-x/)
+  [InvalidFilter](https://libtmux.org/perl/reference/libtmux-x/)
   and its fields; stringify only for a readable diagnostic.
 - Unknown fields and malformed filters fail before any selection member is
   examined, even on an empty selection.

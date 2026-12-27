@@ -15,7 +15,7 @@ Run tmux operations as Futures on an event loop you own, and await their
 cleanup.
 
 [![LibTmux-Async](https://img.shields.io/cpan/v/LibTmux-Async?label=LibTmux-Async)](https://metacpan.org/dist/LibTmux-Async)
-[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/en/perl/latest/guides/async/)
+[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/perl/guides/async/)
 
 </div>
 
@@ -25,9 +25,9 @@ and captured results stay ordinary synchronous core objects.
 
 [Run the example](#libtmuxasyncserver-create-a-session-and-run-concurrent-operations) ·
 [Cancellation](#server-close-cancel-work-and-finish-cleanup) ·
-[Documentation](https://libtmux.org/en/perl/) ·
-[Guide](https://libtmux.org/en/perl/latest/guides/async/) ·
-[API reference](https://libtmux.org/en/perl/latest/reference/libtmux-async-server/) ·
+[Documentation](https://libtmux.org/perl/) ·
+[Guide](https://libtmux.org/perl/guides/async/) ·
+[API reference](https://libtmux.org/perl/reference/libtmux-async-server/) ·
 [CPAN](https://metacpan.org/dist/LibTmux-Async) ·
 [POD](https://metacpan.org/pod/LibTmux::Async)
 
@@ -167,7 +167,7 @@ It prints the active pane count, your tmux version, `first` and `second`, and
 - `batch` keeps request order and returns a `{result, error}` entry for each
   command.
 
-More: [async guide](https://libtmux.org/en/perl/latest/guides/async/).
+More: [async guide](https://libtmux.org/perl/guides/async/).
 
 ## Cancel and clean up
 
@@ -182,7 +182,7 @@ The
 [lifecycle program](https://github.com/libtmux/libtmux-perl/blob/master/examples/async-lifecycle.pl)
 adds failure and cancellation against an existing socket.
 
-More: [async guide](https://libtmux.org/en/perl/latest/guides/async/).
+More: [async guide](https://libtmux.org/perl/guides/async/).
 
 ## Tune the loop
 
@@ -204,6 +204,6 @@ $ perldoc LibTmux::Async::Server
 - **Control mode.** No persistent connection or subscriptions.
 - **Other loops.** Only `IO::Async::Loop::Ppoll` is supported.
 
-[async-server]: https://libtmux.org/en/perl/latest/reference/libtmux-async-server/
-[server-close]: https://libtmux.org/en/perl/latest/reference/libtmux-async-server-close/
-[server-new]: https://libtmux.org/en/perl/latest/reference/libtmux-async-server-new/
+[async-server]: https://libtmux.org/perl/reference/libtmux-async-server/
+[server-close]: https://libtmux.org/perl/reference/libtmux-async-server-close/
+[server-new]: https://libtmux.org/perl/reference/libtmux-async-server-new/

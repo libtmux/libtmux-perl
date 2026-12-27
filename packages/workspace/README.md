@@ -15,19 +15,19 @@ Describe sessions, windows and panes in JSON, check the plan, then load it
 into tmux from Perl or the command line.
 
 [![LibTmux-Workspace](https://img.shields.io/cpan/v/LibTmux-Workspace?label=LibTmux-Workspace)](https://metacpan.org/dist/LibTmux-Workspace)
-[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/en/perl/latest/workspace/)
+[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/perl/workspace/)
 
 </div>
 
 It uses the public
-[LibTmux core APIs](https://libtmux.org/en/perl/latest/reference/libtmux-server/)
+[LibTmux core APIs](https://libtmux.org/perl/reference/libtmux-server/)
 and adds no runtime dependency beyond the Perl standard library.
 
 [CLI example](#workspace-plan-validate-plan-and-load-a-workspace) ·
 [Perl example](#workspace-load-load-and-inspect-from-perl) ·
-[Documentation](https://libtmux.org/en/perl/) ·
-[Guide](https://libtmux.org/en/perl/latest/workspace/source-guide/) ·
-[API reference](https://libtmux.org/en/perl/latest/workspace/reference/libtmux-workspace/) ·
+[Documentation](https://libtmux.org/perl/) ·
+[Guide](https://libtmux.org/perl/workspace/source-guide/) ·
+[API reference](https://libtmux.org/perl/workspace/reference/libtmux-workspace/) ·
 [CPAN](https://metacpan.org/dist/LibTmux-Workspace) ·
 [POD](https://metacpan.org/pod/LibTmux::Workspace)
 
@@ -107,7 +107,7 @@ $ libtmux-workspace load examples/workspace.json \
 The command line has no stop verb. The next program loads and cleans up in
 one run.
 
-More: [workspace guide](https://libtmux.org/en/perl/latest/workspace/source-guide/).
+More: [workspace guide](https://libtmux.org/perl/workspace/source-guide/).
 
 ## Load and inspect from Perl
 
@@ -209,7 +209,7 @@ workspace plan, load, repeat: ok
 Exit status of the command line: 0 success, 2 usage or configuration, 3 load
 failure, 4 conflict.
 
-More: [workspace guide](https://libtmux.org/en/perl/latest/workspace/source-guide/).
+More: [workspace guide](https://libtmux.org/perl/workspace/source-guide/).
 Installed POD:
 
 ```console
@@ -221,6 +221,6 @@ $ perldoc LibTmux::Workspace
 - **tmuxp files.** The `libtmux.workspace/v1` format is JSON, not tmuxp's.
 - **Reconciling.** `skip` never changes an existing session.
 
-[workspace-plan]: https://libtmux.org/en/perl/latest/workspace/reference/libtmux-workspace-plan/
-[workspace-load]: https://libtmux.org/en/perl/latest/workspace/reference/libtmux-workspace-load/
-[workspace-load-error]: https://libtmux.org/en/perl/latest/workspace/reference/libtmux-workspace-x-load/
+[workspace-plan]: https://libtmux.org/perl/workspace/reference/libtmux-workspace-plan/
+[workspace-load]: https://libtmux.org/perl/workspace/reference/libtmux-workspace-load/
+[workspace-load-error]: https://libtmux.org/perl/workspace/reference/libtmux-workspace-x-load/
