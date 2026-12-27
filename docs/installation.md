@@ -5,8 +5,8 @@ description: Install the independent Perl core, async, and workspace distributio
 
 Needs Perl 5.44 or newer, tmux 3.3a or newer, and Linux on x86-64, including
 WSL. Install the packages you need from CPAN, or use a source checkout for
-development. The [documentation homepage](https://libtmux.org/en/perl/) links
-the guides and [API reference](https://libtmux.org/en/perl/latest/reference/).
+development. The [documentation homepage](https://libtmux.org/perl/) links
+the guides and [API reference](https://libtmux.org/perl/reference/).
 
 ## Install from CPAN
 

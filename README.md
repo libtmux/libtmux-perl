@@ -17,7 +17,7 @@ Drive tmux from Perl: [create sessions][server-new-session],
 
 [![Perl checks](https://github.com/libtmux/libtmux-perl/actions/workflows/scaffold.yml/badge.svg)](https://github.com/libtmux/libtmux-perl/actions/workflows/scaffold.yml)
 [![LibTmux](https://img.shields.io/cpan/v/LibTmux?label=LibTmux)](https://metacpan.org/dist/LibTmux)
-[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/en/perl/)
+[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/perl/)
 [![license](https://img.shields.io/badge/license-MIT-blue)](https://github.com/libtmux/libtmux-perl/blob/master/LICENSE)
 
 </div>
@@ -50,9 +50,9 @@ each distribution's `Changes` file; pin a version in applications.
 [Examples](#run-the-examples-and-read-the-guides) ·
 [Leaves out](#what-it-leaves-out) · [Support](#support-and-status)
 
-[Documentation](https://libtmux.org/en/perl/) ·
-[Guides](https://libtmux.org/en/perl/latest/guides/) ·
-[API reference](https://libtmux.org/en/perl/latest/reference/) ·
+[Documentation](https://libtmux.org/perl/) ·
+[Guides](https://libtmux.org/perl/guides/) ·
+[API reference](https://libtmux.org/perl/reference/) ·
 [CPAN](https://metacpan.org/dist/LibTmux) ·
 [Changelog](CHANGELOG.md)
 
@@ -411,9 +411,9 @@ More: [query planning guide](docs/query-planning.md).
 
 | Distribution | Use it for | Package and API |
 | --- | --- | --- |
-| [LibTmux](packages/core/README.md) | Commands, snapshots, graph navigation, filtering, options and environment. | [CPAN](https://metacpan.org/dist/LibTmux) · [API](https://libtmux.org/en/perl/latest/reference/) · [POD](https://metacpan.org/pod/LibTmux) |
-| [LibTmux-Async](packages/async/README.md) | Concurrent Future-returning operations and explicit executor cleanup. | [CPAN](https://metacpan.org/dist/LibTmux-Async) · [API](https://libtmux.org/en/perl/latest/reference/libtmux-async-server/) · [POD](https://metacpan.org/pod/LibTmux::Async) |
-| [LibTmux-Workspace](packages/workspace/README.md) | Validate, plan, and load JSON workspaces with a library or CLI. | [CPAN](https://metacpan.org/dist/LibTmux-Workspace) · [API](https://libtmux.org/en/perl/latest/workspace/reference/libtmux-workspace/) · [POD](https://metacpan.org/pod/LibTmux::Workspace) |
+| [LibTmux](packages/core/README.md) | Commands, snapshots, graph navigation, filtering, options and environment. | [CPAN](https://metacpan.org/dist/LibTmux) · [API](https://libtmux.org/perl/reference/) · [POD](https://metacpan.org/pod/LibTmux) |
+| [LibTmux-Async](packages/async/README.md) | Concurrent Future-returning operations and explicit executor cleanup. | [CPAN](https://metacpan.org/dist/LibTmux-Async) · [API](https://libtmux.org/perl/reference/libtmux-async-server/) · [POD](https://metacpan.org/pod/LibTmux::Async) |
+| [LibTmux-Workspace](packages/workspace/README.md) | Validate, plan, and load JSON workspaces with a library or CLI. | [CPAN](https://metacpan.org/dist/LibTmux-Workspace) · [API](https://libtmux.org/perl/workspace/reference/libtmux-workspace/) · [POD](https://metacpan.org/pod/LibTmux::Workspace) |
 
 Companions install by module name, and cpm adds the core for you:
 
@@ -431,40 +431,40 @@ $ cpm install \
 
 ### [`LibTmux`](https://github.com/libtmux/libtmux-perl/tree/master/packages/core): the library
 
-[`Server`](https://libtmux.org/en/perl/latest/reference/libtmux-server/)
+[`Server`](https://libtmux.org/perl/reference/libtmux-server/)
 commands,
-[`Snapshot`](https://libtmux.org/en/perl/latest/reference/libtmux-snapshot/)
+[`Snapshot`](https://libtmux.org/perl/reference/libtmux-snapshot/)
 graphs, and
-[`Selection`](https://libtmux.org/en/perl/latest/reference/libtmux-selection/)
+[`Selection`](https://libtmux.org/perl/reference/libtmux-selection/)
 filters.
 
 [![LibTmux](https://img.shields.io/cpan/v/LibTmux?label=LibTmux)](https://metacpan.org/dist/LibTmux)
-[API reference](https://libtmux.org/en/perl/latest/reference/) ·
-[Guides](https://libtmux.org/en/perl/latest/guides/) ·
+[API reference](https://libtmux.org/perl/reference/) ·
+[Guides](https://libtmux.org/perl/guides/) ·
 [CPAN](https://metacpan.org/dist/LibTmux) ·
 [POD](https://metacpan.org/pod/LibTmux) ·
 [Changes](packages/core/Changes)
 
 ### [`LibTmux-Async`](https://github.com/libtmux/libtmux-perl/tree/master/packages/async): Futures on a caller-owned loop
 
-[`LibTmux::Async::Server`](https://libtmux.org/en/perl/latest/reference/libtmux-async-server/)
+[`LibTmux::Async::Server`](https://libtmux.org/perl/reference/libtmux-async-server/)
 runs the core operations as Futures and awaits its executor's cleanup.
 
 [![LibTmux-Async](https://img.shields.io/cpan/v/LibTmux-Async?label=LibTmux-Async)](https://metacpan.org/dist/LibTmux-Async)
-[Guide](https://libtmux.org/en/perl/latest/guides/async/) ·
-[API reference](https://libtmux.org/en/perl/latest/reference/libtmux-async-server/) ·
+[Guide](https://libtmux.org/perl/guides/async/) ·
+[API reference](https://libtmux.org/perl/reference/libtmux-async-server/) ·
 [CPAN](https://metacpan.org/dist/LibTmux-Async) ·
 [POD](https://metacpan.org/pod/LibTmux::Async) ·
 [Changes](packages/async/Changes)
 
 ### [`LibTmux-Workspace`](https://github.com/libtmux/libtmux-perl/tree/master/packages/workspace): JSON workspaces, with a CLI
 
-[`LibTmux::Workspace`](https://libtmux.org/en/perl/latest/workspace/reference/libtmux-workspace/)
+[`LibTmux::Workspace`](https://libtmux.org/perl/workspace/reference/libtmux-workspace/)
 and the `libtmux-workspace` command validate, plan, and load a workspace file.
 
 [![LibTmux-Workspace](https://img.shields.io/cpan/v/LibTmux-Workspace?label=LibTmux-Workspace)](https://metacpan.org/dist/LibTmux-Workspace)
-[Guide](https://libtmux.org/en/perl/latest/workspace/source-guide/) ·
-[API reference](https://libtmux.org/en/perl/latest/workspace/reference/) ·
+[Guide](https://libtmux.org/perl/workspace/source-guide/) ·
+[API reference](https://libtmux.org/perl/workspace/reference/) ·
 [CPAN](https://metacpan.org/dist/LibTmux-Workspace) ·
 [POD](https://metacpan.org/pod/LibTmux::Workspace) ·
 [Changes](packages/workspace/Changes)
@@ -520,26 +520,26 @@ Part of the [libtmux.org](https://libtmux.org/) family alongside Python
 [python-libtmux]: https://github.com/tmux-python/libtmux
 [libtmux-gh]: https://github.com/libtmux
 [tmux]: https://github.com/tmux/tmux
-[server]: https://libtmux.org/en/perl/latest/reference/libtmux-server/
-[server-new-session]: https://libtmux.org/en/perl/latest/reference/libtmux-server-new_session/
-[server-split-pane]: https://libtmux.org/en/perl/latest/reference/libtmux-server-split_pane/
-[server-resize-pane]: https://libtmux.org/en/perl/latest/reference/libtmux-server-resize_pane/
-[server-kill-session]: https://libtmux.org/en/perl/latest/reference/libtmux-server-kill_session/
-[server-kill-window]: https://libtmux.org/en/perl/latest/reference/libtmux-server-kill_window/
-[server-kill-pane]: https://libtmux.org/en/perl/latest/reference/libtmux-server-kill_pane/
-[server-kill-server]: https://libtmux.org/en/perl/latest/reference/libtmux-server-kill_server/
-[server-set-hook]: https://libtmux.org/en/perl/latest/reference/libtmux-server-set_hook/
-[server-show-hooks]: https://libtmux.org/en/perl/latest/reference/libtmux-server-show_hooks/
-[server-send-text]: https://libtmux.org/en/perl/latest/reference/libtmux-server-send_text/
-[server-send-keys]: https://libtmux.org/en/perl/latest/reference/libtmux-server-send_keys/
-[server-capture-pane]: https://libtmux.org/en/perl/latest/reference/libtmux-server-capture_pane/
-[server-set-option]: https://libtmux.org/en/perl/latest/reference/libtmux-server-set_option/
-[server-get-option]: https://libtmux.org/en/perl/latest/reference/libtmux-server-get_option/
-[server-batch]: https://libtmux.org/en/perl/latest/reference/libtmux-server-batch/
-[server-explain-panes]: https://libtmux.org/en/perl/latest/reference/libtmux-server-explain_panes/
-[server-query-panes]: https://libtmux.org/en/perl/latest/reference/libtmux-server-query_panes/
-[queryplan]: https://libtmux.org/en/perl/latest/reference/libtmux-queryplan/
-[snapshot]: https://libtmux.org/en/perl/latest/reference/libtmux-snapshot/
-[selection]: https://libtmux.org/en/perl/latest/reference/libtmux-selection/
-[selection-where]: https://libtmux.org/en/perl/latest/reference/libtmux-selection-where/
-[filter]: https://libtmux.org/en/perl/latest/reference/libtmux-filter/
+[server]: https://libtmux.org/perl/reference/libtmux-server/
+[server-new-session]: https://libtmux.org/perl/reference/libtmux-server-new_session/
+[server-split-pane]: https://libtmux.org/perl/reference/libtmux-server-split_pane/
+[server-resize-pane]: https://libtmux.org/perl/reference/libtmux-server-resize_pane/
+[server-kill-session]: https://libtmux.org/perl/reference/libtmux-server-kill_session/
+[server-kill-window]: https://libtmux.org/perl/reference/libtmux-server-kill_window/
+[server-kill-pane]: https://libtmux.org/perl/reference/libtmux-server-kill_pane/
+[server-kill-server]: https://libtmux.org/perl/reference/libtmux-server-kill_server/
+[server-set-hook]: https://libtmux.org/perl/reference/libtmux-server-set_hook/
+[server-show-hooks]: https://libtmux.org/perl/reference/libtmux-server-show_hooks/
+[server-send-text]: https://libtmux.org/perl/reference/libtmux-server-send_text/
+[server-send-keys]: https://libtmux.org/perl/reference/libtmux-server-send_keys/
+[server-capture-pane]: https://libtmux.org/perl/reference/libtmux-server-capture_pane/
+[server-set-option]: https://libtmux.org/perl/reference/libtmux-server-set_option/
+[server-get-option]: https://libtmux.org/perl/reference/libtmux-server-get_option/
+[server-batch]: https://libtmux.org/perl/reference/libtmux-server-batch/
+[server-explain-panes]: https://libtmux.org/perl/reference/libtmux-server-explain_panes/
+[server-query-panes]: https://libtmux.org/perl/reference/libtmux-server-query_panes/
+[queryplan]: https://libtmux.org/perl/reference/libtmux-queryplan/
+[snapshot]: https://libtmux.org/perl/reference/libtmux-snapshot/
+[selection]: https://libtmux.org/perl/reference/libtmux-selection/
+[selection-where]: https://libtmux.org/perl/reference/libtmux-selection-where/
+[filter]: https://libtmux.org/perl/reference/libtmux-filter/

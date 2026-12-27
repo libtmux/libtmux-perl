@@ -16,7 +16,7 @@ Drive tmux from Perl: [create sessions][server-new-session],
 [filter what tmux holds][selection-where] with ordinary arrays.
 
 [![LibTmux](https://img.shields.io/cpan/v/LibTmux?label=LibTmux)](https://metacpan.org/dist/LibTmux)
-[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/en/perl/)
+[![libtmux.org](https://img.shields.io/badge/docs-libtmux.org-0b7285)](https://libtmux.org/perl/)
 
 </div>
 
@@ -26,9 +26,9 @@ It needs only the Perl standard library at runtime.
 [Find things](#find-sessions-windows-and-panes) ·
 [Send input](#send-input-and-run-commands) ·
 [Plan a query](#plan-a-query) ·
-[Documentation](https://libtmux.org/en/perl/) ·
-[Guide](https://libtmux.org/en/perl/latest/guides/) ·
-[API reference](https://libtmux.org/en/perl/latest/reference/) ·
+[Documentation](https://libtmux.org/perl/) ·
+[Guide](https://libtmux.org/perl/guides/) ·
+[API reference](https://libtmux.org/perl/reference/) ·
 [CPAN](https://metacpan.org/dist/LibTmux) ·
 [POD](https://metacpan.org/pod/LibTmux)
 
@@ -401,9 +401,9 @@ pushdown off: local evaluation; pushdown disabled
 - A failed command never becomes an empty selection.
 - Raw IDs address current resources; captured targets detect a restart.
 
-More: [filtering](https://libtmux.org/en/perl/latest/guides/filtering/),
-[graph](https://libtmux.org/en/perl/latest/guides/graph/) and
-[error](https://libtmux.org/en/perl/latest/guides/errors/) guides.
+More: [filtering](https://libtmux.org/perl/guides/filtering/),
+[graph](https://libtmux.org/perl/guides/graph/) and
+[error](https://libtmux.org/perl/guides/errors/) guides.
 Installed POD:
 
 ```console
@@ -425,21 +425,21 @@ Core loads neither. Every runnable program is listed in the
 - **Control mode.** No persistent connection or subscriptions.
 - **Command chaining.** `batch` makes separate tmux calls, not one command list.
 
-[server]: https://libtmux.org/en/perl/latest/reference/libtmux-server/
-[server-new-session]: https://libtmux.org/en/perl/latest/reference/libtmux-server-new_session/
-[server-send-text]: https://libtmux.org/en/perl/latest/reference/libtmux-server-send_text/
-[server-send-keys]: https://libtmux.org/en/perl/latest/reference/libtmux-server-send_keys/
-[server-capture-pane]: https://libtmux.org/en/perl/latest/reference/libtmux-server-capture_pane/
-[server-set-option]: https://libtmux.org/en/perl/latest/reference/libtmux-server-set_option/
-[server-get-option]: https://libtmux.org/en/perl/latest/reference/libtmux-server-get_option/
-[server-batch]: https://libtmux.org/en/perl/latest/reference/libtmux-server-batch/
-[server-explain-panes]: https://libtmux.org/en/perl/latest/reference/libtmux-server-explain_panes/
-[server-query-panes]: https://libtmux.org/en/perl/latest/reference/libtmux-server-query_panes/
-[queryplan]: https://libtmux.org/en/perl/latest/reference/libtmux-queryplan/
-[snapshot]: https://libtmux.org/en/perl/latest/reference/libtmux-snapshot/
-[selection]: https://libtmux.org/en/perl/latest/reference/libtmux-selection/
-[selection-where]: https://libtmux.org/en/perl/latest/reference/libtmux-selection-where/
-[filter]: https://libtmux.org/en/perl/latest/reference/libtmux-filter/
-[filter-matches]: https://libtmux.org/en/perl/latest/reference/libtmux-filter-matches/
-[window-link]: https://libtmux.org/en/perl/latest/reference/libtmux-windowlink/
-[x]: https://libtmux.org/en/perl/latest/reference/libtmux-x/
+[server]: https://libtmux.org/perl/reference/libtmux-server/
+[server-new-session]: https://libtmux.org/perl/reference/libtmux-server-new_session/
+[server-send-text]: https://libtmux.org/perl/reference/libtmux-server-send_text/
+[server-send-keys]: https://libtmux.org/perl/reference/libtmux-server-send_keys/
+[server-capture-pane]: https://libtmux.org/perl/reference/libtmux-server-capture_pane/
+[server-set-option]: https://libtmux.org/perl/reference/libtmux-server-set_option/
+[server-get-option]: https://libtmux.org/perl/reference/libtmux-server-get_option/
+[server-batch]: https://libtmux.org/perl/reference/libtmux-server-batch/
+[server-explain-panes]: https://libtmux.org/perl/reference/libtmux-server-explain_panes/
+[server-query-panes]: https://libtmux.org/perl/reference/libtmux-server-query_panes/
+[queryplan]: https://libtmux.org/perl/reference/libtmux-queryplan/
+[snapshot]: https://libtmux.org/perl/reference/libtmux-snapshot/
+[selection]: https://libtmux.org/perl/reference/libtmux-selection/
+[selection-where]: https://libtmux.org/perl/reference/libtmux-selection-where/
+[filter]: https://libtmux.org/perl/reference/libtmux-filter/
+[filter-matches]: https://libtmux.org/perl/reference/libtmux-filter-matches/
+[window-link]: https://libtmux.org/perl/reference/libtmux-windowlink/
+[x]: https://libtmux.org/perl/reference/libtmux-x/
