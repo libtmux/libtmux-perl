@@ -1,31 +1,21 @@
 name: docs
 
 on:
+  pull_request:
+    paths:
+      - 'packages/**'
+      - 'docs/**'
+      - 'examples/**'
+      - 'cpanfile'
+      - 'README.md'
+      - '.tool-versions'
+      - '.github/workflows/docs.yml'
   workflow_dispatch:
     inputs:
       source-ref:
         description: Source ref to build
         required: true
         default: master
-      version:
-        description: Documentation URL version
-        required: true
-        default: latest
-      version-kind:
-        description: Documentation version policy
-        required: true
-        type: choice
-        options: [trunk, tag, alias]
-        default: trunk
-      is-default:
-        description: Make this the canonical documentation version
-        required: true
-        type: boolean
-        default: false
-      resolves-to:
-        description: Immutable target for an alias
-        required: false
-        default: ''
       publish:
         description: Publish the verified artifact with separate deployment authority
         required: true
@@ -35,22 +25,19 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces a pull request's build. Dispatched runs wait for each other.
 concurrency:
-  group: docs-${{ github.repository }}
-  cancel-in-progress: false
+  group: docs-${{ github.repository }}-${{ github.event.pull_request.number || 'deploy' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     if: github.repository == 'libtmux/libtmux-perl'
-    uses: libtmux/docs/.github/workflows/port-docs.yml@a96881d4b82d9fd24ebb8c6131504ef87784903a
+    uses: libtmux/docs/.github/workflows/port-docs.yml@1010a994972b4cfe39be5ca33076357ed38e6ed7
     with:
       port: perl
       source-ref: ${{ inputs.source-ref }}
-      version: ${{ inputs.version }}
-      version-kind: ${{ inputs.version-kind }}
-      is-default: ${{ inputs.is-default }}
-      resolves-to: ${{ inputs.resolves-to }}
-      publish: ${{ inputs.publish }}
+      publish: ${{ inputs.publish == true }}
 
   publish:
     needs: build
@@ -61,15 +48,13 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: libtmux/docs/.github/workflows/reusable-deploy.yml@a96881d4b82d9fd24ebb8c6131504ef87784903a
+    uses: libtmux/docs/.github/workflows/reusable-deploy.yml@1010a994972b4cfe39be5ca33076357ed38e6ed7
     with:
-      path-prefix: perl/${{ matrix.version }}
+      path-prefix: ${{ matrix.tree }}
       artifact: docs-perl-${{ matrix.version }}
       version-kind: ${{ matrix.kind }}
       port: perl
       version: ${{ matrix.version }}
-      is-default: ${{ matrix.isDefault }}
-      resolves-to: ${{ matrix.resolvesTo }}
       environment: docs
     secrets:
       role-arn: ${{ secrets.LIBTMUX_DOCS_ROLE_ARN }}
