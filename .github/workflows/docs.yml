@@ -1,6 +1,14 @@
 name: docs
 
+# Publishes https://libtmux.org/perl/. A push to master publishes, and so does
+# a release tag, so that the install commands name the new release. Both build
+# the newest master, so a run that a newer one replaces in the queue loses
+# nothing. A pull request is built and checked, never published.
+
 on:
+  push:
+    branches: [master]
+    tags: ['v*']
   pull_request:
     paths:
       - 'packages/**'
@@ -12,50 +20,47 @@ on:
       - '.github/workflows/docs.yml'
   workflow_dispatch:
     inputs:
-      source-ref:
-        description: Source ref to build
-        required: true
-        default: master
       publish:
-        description: Publish the verified artifact with separate deployment authority
-        required: true
+        description: Publish after the build and its checks pass
         type: boolean
         default: false
 
 permissions:
   contents: read
 
-# A newer push replaces a pull request's build. Dispatched runs wait for each other.
 concurrency:
-  group: docs-${{ github.repository }}-${{ github.event.pull_request.number || 'deploy' }}
+  group: docs-${{ (github.event_name == 'push' || inputs.publish) && 'publish' || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
-    if: github.repository == 'libtmux/libtmux-perl'
-    uses: libtmux/docs/.github/workflows/port-docs.yml@3aace0ad568ec580a8ca81f0154f75dec6ed4c26
-    with:
-      port: perl
-      source-ref: ${{ inputs.source-ref }}
-      publish: ${{ inputs.publish == true }}
-
-  publish:
-    needs: build
-    if: needs.build.outputs.should-publish == 'true' && inputs.publish
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: ${{ (github.event_name == 'push' || inputs.publish) && 'docs' || '' }}
     permissions:
       contents: read
       id-token: write
-    uses: libtmux/docs/.github/workflows/reusable-deploy.yml@3aace0ad568ec580a8ca81f0154f75dec6ed4c26
-    with:
-      path-prefix: ${{ matrix.tree }}
-      artifact: docs-perl-${{ matrix.version }}
-      version-kind: ${{ matrix.kind }}
-      port: perl
-      version: ${{ matrix.version }}
-      environment: docs
-    secrets:
-      role-arn: ${{ secrets.LIBTMUX_DOCS_ROLE_ARN }}
-      bucket: ${{ secrets.LIBTMUX_DOCS_BUCKET }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ (github.event_name == 'push' || inputs.publish) && 'master' || '' }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: pins
+        run: |
+          echo "perl=$(awk '$1 == "perl" { print $2 }' .tool-versions)" >> "$GITHUB_OUTPUT"
+      - uses: shogo82148/actions-setup-perl@5ea674d4659deeadfc66a192e90a239404c012f2 # v1.44.6
+        with:
+          perl-version: ${{ steps.pins.outputs.perl }}
+          install-modules-with: cpm
+          install-modules-args: --top-level-phase configure,runtime,develop
+          enable-modules-cache: false
+      - uses: libtmux/docs@0823b0fcc9ff396f3eae6122577af058f2b835f5
+        with:
+          port: perl
+          prepare: |
+            perl scripts/export-api.pl --revision "$LIBTMUX_DOCS_SOURCE_SHA" --exporter-revision "$LIBTMUX_DOCS_SOURCE_SHA" \
+              --output docs/_build/api.json
+          publish: ${{ github.event_name == 'push' || inputs.publish == true }}
+          role-arn: ${{ secrets.LIBTMUX_DOCS_ROLE_ARN }}
+          bucket: ${{ secrets.LIBTMUX_DOCS_BUCKET }}

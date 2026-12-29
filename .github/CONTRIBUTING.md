@@ -390,41 +390,25 @@ turn the description into a false passing assertion.
 
 ## Shared documentation builds
 
-The manual [documentation workflow](workflows/docs.yml) builds the selected
-Perl source with the native exporter and shared site. Its builder and publisher
-use the same full documentation revision. The build checks native POD links,
-source and package inventory, rendering, and shared TypeScript/Astro types.
-It uploads a source-bound artifact for review.
+The [docs workflow](workflows/docs.yml) builds these docs with the
+`libtmux/docs` action, pinned to a full commit, and publishes them at
+[libtmux.org/perl](https://libtmux.org/perl/). A push to `master`
+publishes, and so does a `v*` release tag, so that the install commands
+name the new release. Both build the newest `master`. A pull request is
+built and checked, never published.
 
-Run build-only verification on canonical origin:
+To check another branch without publishing it, run the workflow there:
 
 ```console
-$ gh workflow run docs.yml \
-  --repo libtmux/libtmux-perl \
-  --ref master \
-  -f source-ref=master \
-  -F publish=false
+$ gh workflow run docs.yml --ref BRANCH
 ```
 
-The workflow runs only by explicit dispatch and defaults to `publish=false`.
-Shared-site deployment requires its own authority. CPAN publication, tags, and
-releases are separate operations. Keep both shared workflow pins identical
-when updating the builder.
+The site holds one copy of these docs, and each publication replaces it.
+Only `master` and release tags can use the `docs` environment, which holds
+the publishing role. After a publication, read `build-provenance.json` at
+that address: it names the commit the pages were built from.
 
-For production, pin both imports to the documentation main-branch merge
-commit approved by the docs maintainer. Publisher IAM trust checks the exact
-workflow SHA. The maintainer supplies that merge SHA after the integration
-lands and the publisher trust allowlist includes it. Feature-branch SHAs can
-be used for build-only verification. After repinning, repeat the build with
-`publish=false` and verify its source-bound artifact before authorized
-deployment.
-
-The site holds one copy of these docs, at
-[libtmux.org/perl](https://libtmux.org/perl/), and publishing replaces it. The
-publisher uses the `docs` environment and writes only that folder. It selects
-the builder's exact artifact through the publication descriptor.
-
-Validate workflow syntax after editing the caller:
+Validate the workflow after editing it:
 
 ```console
 $ actionlint .github/workflows/docs.yml
