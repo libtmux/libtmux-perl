@@ -1,0 +1,138 @@
+schema = 1
+
+[ports.perl]
+projectName = "libtmux-perl"
+logoLanguage = "perl"
+shortName = "Pl"
+name = "Perl"
+language = "Perl"
+packageName = "LibTmux"
+repo = "libtmux/libtmux-perl"
+checkout = "~/work/libtmux/libtmux-perl"
+worktree = "~/work/libtmux/libtmux-perl-docs-site"
+tagGrammar = "semver"
+renderer = "astro"
+generator = "Perl PPI signatures and native POD"
+referenceKind = "model"
+workspaceCli = "libtmux-workspace load"
+workspaceCliAvailability = "published"
+installNote = "Workspace and the optional async distribution each depend on core, which the installer resolves. Keep one Perl interpreter and installation prefix for all of them."
+
+[ports.perl.source]
+path = "packages/core"
+ref = "master"
+
+[ports.perl.docsDispatch]
+workflow = "docs.yml"
+
+[ports.perl.ecosystemHost]
+name = "MetaCPAN POD"
+url = "https://metacpan.org/pod/LibTmux"
+rationale = "POD for each module of the published distributions on MetaCPAN."
+
+[ports.perl.productAvailability]
+workspace = "available"
+mcp = "excluded"
+
+[[ports.perl.packages]]
+id = "core"
+name = "LibTmux"
+registry = "https://metacpan.org/dist/LibTmux"
+reference = "https://metacpan.org/pod/LibTmux"
+require = "LibTmux::Server"
+
+[ports.perl.packages.source]
+path = "packages/core"
+ref = "master"
+
+[[ports.perl.packages]]
+id = "async"
+name = "LibTmux-Async"
+registry = "https://metacpan.org/dist/LibTmux-Async"
+reference = "https://metacpan.org/pod/LibTmux::Async"
+require = "LibTmux::Async::Server"
+
+[ports.perl.packages.source]
+path = "packages/async"
+ref = "master"
+
+[[ports.perl.packages.installs]]
+label = "cpm"
+target = "Terminal"
+lang = "console"
+code = "cpm install --global LibTmux::Async"
+note = "Adds Future and IO::Async with its required Ppoll backend. The installer resolves the core distribution it depends on."
+
+[[ports.perl.packages.installs]]
+label = "cpm (source)"
+target = "Terminal"
+lang = "console"
+code = "cpm install --global ./packages/async"
+note = "From the source checkout after core installation."
+
+[[ports.perl.packages]]
+id = "workspace"
+name = "LibTmux-Workspace"
+registry = "https://metacpan.org/dist/LibTmux-Workspace"
+reference = "https://metacpan.org/pod/LibTmux::Workspace"
+require = "LibTmux::Workspace"
+executable = "libtmux-workspace"
+
+[ports.perl.packages.source]
+path = "packages/workspace"
+ref = "master"
+
+[[ports.perl.packages.installs]]
+label = "cpm"
+target = "Terminal"
+lang = "console"
+code = "cpm install --global LibTmux::Workspace"
+note = "Installs the libtmux-workspace command. The installer resolves the core distribution it depends on."
+
+[[ports.perl.packages.installs]]
+label = "cpm (source)"
+target = "Terminal"
+lang = "console"
+code = "cpm install --global ./packages/workspace"
+note = "From the source checkout after core installation."
+
+[[ports.perl.installs]]
+label = "cpm"
+target = "Terminal"
+lang = "console"
+code = "cpm install --global LibTmux"
+note = "Requires Perl 5.44.0, Linux x86_64 LP64, and tmux 3.3a or newer."
+
+[[ports.perl.installs]]
+label = "cpm (source)"
+target = "Terminal"
+lang = "console"
+code = '''
+git clone https://github.com/libtmux/libtmux-perl.git && \
+  cd libtmux-perl && \
+  cpm install --global ./packages/core'''
+note = "Installs the development tree from Git rather than the CPAN release."
+
+[ports.perl.registry]
+name = "MetaCPAN"
+url = "https://metacpan.org/dist/LibTmux"
+icon = "cpan"
+
+[ports.perl.initProject]
+lang = "text"
+code = "Create a Perl program using LibTmux::Server; install LibTmux from CPAN."
+
+[ports.perl.installForms.release]
+lang = "console"
+code = "cpm install --global LibTmux"
+
+[ports.perl.installForms.prerelease]
+lang = "console"
+code = "cpm install --global LibTmux"
+
+[ports.perl.installForms.git]
+lang = "console"
+code = '''
+git clone https://github.com/libtmux/libtmux-perl.git && \
+  cd libtmux-perl && \
+  cpm install --global ./packages/core'''
