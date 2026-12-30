@@ -55,7 +55,7 @@ jobs:
           install-modules-with: cpm
           install-modules-args: --top-level-phase configure,runtime,develop
           enable-modules-cache: false
-      - uses: libtmux/docs@e84fec135f8452698a15d36249595518ae503fe4
+      - uses: libtmux/docs@dfd299261c447a126000ddc68dec57538dd56fbd
         with:
           port: perl
           prepare: |
