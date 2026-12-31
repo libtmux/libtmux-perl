@@ -1,0 +1,103 @@
+package LibTmux::Program;
+use v5.44;
+use Config ();
+
+sub _new       ($class, %fields) { bless {%fields}, $class }
+sub pane_id    ($self)           { $self->{pane_id} }
+sub window_id  ($self)           { $self->{window_id} }
+sub session_id ($self)           { $self->{session_id} }
+sub server_id  ($self)           { $self->{server_id} }
+sub generation ($self)           { $self->{generation} }
+
+my @names = split ' ', $Config::Config{sig_name} // '';
+my %number;
+@number{@names} = 0 .. $#names;
+
+# tmux reports a number on Linux and a name where sys_signame exists.
+sub _signal ($text) {
+    (my $name = uc $text) =~ s/\ASIG//;
+    return ($name + 0, $names[$name]) if $name =~ /\A[0-9]+\z/;
+    return ($number{$name}, $name);
+}
+
+sub _exit ($row) {
+    my ($status, $signal) = $row->@{qw(pane_dead_status pane_dead_signal)};
+
+    # A closed terminal marks the pane dead before tmux has the wait status.
+    return undef
+        unless $row->{pane_dead} eq '1' && (length($status) || length($signal));
+    return {exit_code => $status + 0, signal => undef, signal_name => undef}
+        unless length $signal;
+    my ($number, $name) = _signal($signal);
+    return {exit_code => undef, signal => $number, signal_name => $name};
+}
+
+# Keep the last rows and bytes, starting at a row or at least a character.
+sub _screen ($bytes, $lines, $max_bytes) {
+    $bytes =~ s/\n+\z/\n/;
+    $bytes = '' if $bytes eq "\n";
+    my @rows      = split /^/, $bytes;
+    my $truncated = @rows > $lines;
+    @rows = @rows[-$lines .. -1] if $truncated;
+    my $output = join '', @rows;
+    my $cut    = length($output) - $max_bytes;
+    if ($cut > 0) {
+        my $at_row = substr($output, $cut - 1, 1) eq "\n";
+        $output    = substr $output, $cut;
+        $truncated = true;
+        $output =~ s/\A[^\n]*\n(?=.)//s || $output =~ s/\A[\x80-\xBF]+//
+            unless $at_row;
+    }
+    return {output => $output, truncated => $truncated};
+}
+
+=head1 NAME
+
+LibTmux::Program - One terminal program in a pane the library created
+
+=head1 SYNOPSIS
+
+    use v5.44;
+    use LibTmux::Server;
+    my $server  = LibTmux::Server->new(socket_name => 'application');
+    my $program = $server->start_program(command => ['make', 'test']);
+    my $exit    = $server->wait_program(program => $program, timeout => 600);
+    say $server->capture_program(program => $program)->{output};
+    $server->close_program(program => $program);
+
+=head1 DESCRIPTION
+
+L<LibTmux::Server/start_program> returns this handle. It names the pane that
+holds the program, and the window, session and daemon generation the pane
+belongs to. The handle is plain captured data: reading it performs no I/O, it
+never changes, and dropping it leaves the pane in place. Pass it back to
+L<LibTmux::Server/wait_program>, L<LibTmux::Server/capture_program>,
+L<LibTmux::Server/terminate_program> and L<LibTmux::Server/close_program>, or to
+the same methods on L<LibTmux::Async::Server>.
+
+=head1 METHODS
+
+=head2 pane_id
+
+Return the ID of the pane the program runs in, such as C<%4>. Give it to
+L<LibTmux::Server/send_text> or L<LibTmux::Server/send_keys> to type into the
+program.
+
+=head2 window_id
+
+Return the ID of the window that holds the pane.
+
+=head2 session_id
+
+Return the ID of the session the window was created in.
+
+=head2 server_id
+
+Return the socket path of the daemon that owns the pane.
+
+=head2 generation
+
+Return the daemon generation the pane belongs to. A program method throws
+L<LibTmux::X/StaleReference> when the socket now reaches another generation.
+
+=cut

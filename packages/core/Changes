@@ -4,6 +4,8 @@ Unreleased
     - Honor LIBTMUX_SOCKET_PATH, LIBTMUX_SOCKET, and inherited TMUX socket paths in LibTmux::Server->new when no explicit socket is passed.
     - Add a "What is on here" capability directory to the LibTmux::Server documentation.
     - Add "What is on here" capability directories to the LibTmux::Session, LibTmux::Window and LibTmux::Pane documentation.
+    - Add LibTmux::Program and the LibTmux::Server methods start_program, run_program, poll_program, wait_program, capture_program, terminate_program and close_program. They run a program from a literal argument array in a pane the library creates, report its exit code or signal and the bounded end of its output, and remove only that pane.
+    - Refuse start_program and run_program with LibTmux::X::Unsupported, before anything is created, when the connected daemon lacks the program-argv or program-owned capability.
 
 0.003  2026-11-13
     - Link CPAN installation, native POD and the shared API reference.

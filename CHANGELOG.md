@@ -20,6 +20,11 @@ upgrading.
 - [`LibTmux`](packages/core/Changes): add "What is on here" capability
   directories to the `LibTmux::Server`, `LibTmux::Session`, `LibTmux::Window`,
   and `LibTmux::Pane` POD.
+- [`LibTmux`](packages/core/Changes) and
+  [`LibTmux-Async`](packages/async/Changes): run a program from a literal
+  argument array in a pane the library creates, with `start_program`,
+  `run_program`, `wait_program`, `capture_program`, `terminate_program` and
+  `close_program`, and read its exit code or signal.
 
 ## 0.003 - 2026-11-13
 
