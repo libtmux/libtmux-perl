@@ -45,7 +45,8 @@ $ cpm install \
 It needs:
 
 - **Perl 5.44 or newer.**
-- **tmux 3.3a or newer.**
+- **tmux 3.3a or newer.** `run_program` and the other program methods need
+  tmux 3.6 or newer.
 - **Linux on x86-64, including WSL.**
 
 The `0.x` API can change between releases; read `Changes` before upgrading.

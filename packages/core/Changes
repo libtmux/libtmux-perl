@@ -5,8 +5,8 @@ Unreleased
     - Add a "What is on here" capability directory to the LibTmux::Server documentation.
     - Add "What is on here" capability directories to the LibTmux::Session, LibTmux::Window and LibTmux::Pane documentation.
     - Add LibTmux::Program and the LibTmux::Server methods start_program, run_program, poll_program, wait_program, capture_program, terminate_program and close_program. They run a program from a literal argument array in a pane the library creates, report its exit code or signal and the bounded end of its output, and remove only that pane.
-    - Refuse start_program and run_program with LibTmux::X::Unsupported, before anything is created, when the connected daemon lacks the program-argv or program-owned capability.
-    - capture_program and run_program can miss the end of the output of a program that exits right after writing. This holds on every tmux release tested, 3.3a through 3.8, and is more likely before 3.7. The exit code and signal are exact on every release.
+    - The program methods need tmux 3.6 or newer, the release the program-owned and program-argv capabilities start at. On an older daemon each one throws LibTmux::X::Unsupported and changes nothing; start_program and run_program throw before anything is created.
+    - capture_program and run_program can miss the end of the output of a program that exits right after writing. This holds on every tmux release that runs a program, and is more likely before 3.7. The exit code and signal are exact.
 
 0.003  2026-11-13
     - Link CPAN installation, native POD and the shared API reference.
