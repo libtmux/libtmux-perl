@@ -25,9 +25,8 @@ LibTmuxFixture->run(
         };
         my $before = $panes->();
 
-        # tmux through 3.6b can drop the last output of a program that exits
-        # at once, so each program whose output is asserted waits until tmux
-        # has drawn it.
+        # tmux can drop the last output of a program that exits at once, so
+        # each program whose output is asserted waits until tmux has drawn it.
         my @drawn = LibTmuxFixture->drawn;
         my $drawn = LibTmuxFixture->drawn_code;
 

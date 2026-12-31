@@ -24,9 +24,10 @@ upgrading.
   [`LibTmux-Async`](packages/async/Changes): run a program from a literal
   argument array in a pane the library creates, with `start_program`,
   `run_program`, `wait_program`, `capture_program`, `terminate_program` and
-  `close_program`, and read its exit code or signal. On tmux 3.3a through
-  3.6b the captured output can miss what a program wrote just before it
-  exited; the exit code and signal are exact.
+  `close_program`, and read its exit code or signal. The captured output can
+  miss what a program wrote just before it exited, on every tmux release
+  tested (3.3a through 3.8) and more often before 3.7; the exit code and
+  signal are exact.
 - [`capabilities.json`](capabilities.json) records the tmux release each
   optional feature needs. It is generated from the registry the library
   refuses with, and lists the `program-argv` and `program-owned` entries.

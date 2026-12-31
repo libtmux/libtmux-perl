@@ -1946,16 +1946,18 @@ tmux history limit are gone and are not counted.
 The read works while the program runs and after it exits, until
 L</close_program>.
 
-On tmux 3.3a through 3.6b the last output of a program that writes and exits
-at once can be missing. tmux closes the pane's terminal when it collects the
-program (L<server-fn.c|https://github.com/tmux/tmux/blob/3.3a/server-fn.c#L319-L327>)
-and, before 3.7, first waits for output still pending in that terminal only
-when the pane has a pipe open
-(L<window.c|https://github.com/tmux/tmux/blob/3.6b/window.c#L370-L384>). tmux
-3.7 and newer wait for every pane
+The end of a program's output can be missing when the program exits right
+after writing. This holds on every tmux release tested, 3.3a through 3.8, and
+is more likely before 3.7. tmux closes the pane's terminal when it collects
+the program (L<server-fn.c|https://github.com/tmux/tmux/blob/3.3a/server-fn.c#L319-L327>).
+Before 3.7 it first waits for output still pending in that terminal only when
+the pane has a pipe open
+(L<window.c|https://github.com/tmux/tmux/blob/3.6b/window.c#L370-L384>). From
+3.7 it waits for every pane
 (L<window.c|https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384>,
-L<CHANGES|https://github.com/tmux/tmux/blob/3.7/CHANGES?plain=1#L50>). The exit
-code and signal that L</wait_program> reports are exact on every release.
+L<CHANGES|https://github.com/tmux/tmux/blob/3.7/CHANGES?plain=1#L50>), which
+makes the loss rarer and does not end it. The exit code and signal that
+L</wait_program> reports are exact on every release.
 
     my $screen = $server->capture_program(program => $program, lines => 50);
 
@@ -2000,9 +2002,10 @@ C<signal>, C<signal_name>, C<output> and C<truncated>.
 A failure, including L<LibTmux::X/Timeout> when C<timeout> passes, is rethrown
 after the pane is removed, so a program that outlives its timeout is ended.
 
-On tmux 3.3a through 3.6b C<output> can lack the last output of a program that
-writes and exits at once, as L</capture_program> explains. C<exit_code>,
-C<signal> and C<signal_name> are exact on every release.
+C<output> can lack the end of the output of a program that exits right after
+writing, on every tmux release tested and more often before 3.7, as
+L</capture_program> explains. C<exit_code>, C<signal> and C<signal_name> are
+exact on every release.
 
     my $result = $server->run_program(command => ['sh', '-c', 'exit 7']);
     say $result->{exit_code};
