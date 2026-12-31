@@ -2315,8 +2315,8 @@ after the pane is removed. That ends a program that outlives its timeout only
 as L</close_program> describes: one that ignores C<HUP> keeps running.
 
 C<output> can lack the end of the output of a program that exits right after
-writing, and at times nearly all of it, as L</capture_program> explains. C<exit_code>, C<signal>
-and C<signal_name> are exact.
+writing, and at times nearly all of it, as L</capture_program> explains.
+C<exit_code>, C<signal> and C<signal_name> are exact.
 
     my $result = $server->run_program(command => ['sh', '-c', 'exit 7']);
     say $result->{exit_code};
