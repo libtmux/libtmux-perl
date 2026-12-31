@@ -127,8 +127,12 @@ LibTmuxFixture->run(
             session => $keep
         );
         T2->is(
-            $server->wait_program(program => $long, timeout => 10)->{exit_code},
-            0,
+            [
+                $long->session_id,
+                $server->wait_program(program => $long, timeout => 10)
+                    ->{exit_code}
+            ],
+            [$keep->id, 0],
             'a program in a window of an existing session is awaited'
         );
         T2->is(

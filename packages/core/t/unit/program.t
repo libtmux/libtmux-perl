@@ -140,6 +140,41 @@ failure(
     sub { $server->terminate_program(program => $handle, signal => 'NOPE') },
     'InvalidArgument', 'an unknown signal name is refused before I/O');
 
+# The pane's PID is this process, so a delivered signal is counted here.
+sub terminate ($pane_dead, $status) {
+    my $delivered = 0;
+    local $SIG{CONT} = sub { $delivered++ };
+    my $sent;
+    $server->operation(
+        'terminate_program',
+        program => $handle,
+        signal  => 'CONT'
+    )->run(
+        sub ($request, $done, $fail) {
+            my $version = $request->{argv}[-1] eq '-V';
+            my $row     = "/owned\t123\t456\t%0\t$pane_dead\t$status\t\t$$\n";
+            $done->(
+                bless {
+                    stdout     => $version ? "tmux 3.8\n" : $row,
+                    stderr     => '',
+                    exit_code  => 0,
+                    signal     => 0,
+                    raw_status => 0
+                },
+                'LibTmux::CommandResult'
+            );
+            return sub { };
+        },
+        sub ($result) { $sent = $result },
+        sub ($caught) { die $caught }
+    );
+    return [$sent ? 1 : 0, $delivered];
+}
+T2->is(terminate('0', ''),
+    [1, 1], 'terminate signals the PID of a running pane');
+T2->is(terminate('1', '0'),
+    [0, 0], 'terminate leaves the PID of a program that ended alone');
+
 my %dead = (pane_dead => '1', pane_dead_status => '', pane_dead_signal => '');
 T2->is(LibTmux::Program::_exit({%dead}),
     undef, 'a closed terminal with no wait status is not an exit');
