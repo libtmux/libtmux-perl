@@ -99,6 +99,13 @@
           ]
         },
         {
+          "command": "if-shell",
+          "flags": [
+            "-F",
+            "-t"
+          ]
+        },
+        {
           "command": "clear-history",
           "flags": [
             "-t"

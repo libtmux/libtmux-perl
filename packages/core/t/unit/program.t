@@ -39,7 +39,7 @@ sub commands ($argv) {
 # What tmux prints for one command: a row for a format, by field name.
 sub row ($command, %value) {
     my ($format) = grep { /#\{s/ } @$command;
-    return '' unless defined $format;
+    return '' unless defined $format && $command->[0] ne 'if-shell';
     my @names = $format =~ /:(\@?[a-z_]+)\}/g;
     return join("\t", map { $value{$_} // '' } @names) . "\n";
 }
@@ -57,9 +57,12 @@ sub result (%fields) {
 }
 
 # A fake tmux: the executable reports one release and the daemon another, or
-# no daemon answers. Every tmux command it is asked to run is recorded.
+# no daemon answers. Every tmux command it is asked to run is recorded. It
+# refuses the guard of the first calls that have one, and reports one process
+# ID for the pane.
 sub start ($binary, $daemon, %args) {
-    my %value = (
+    my $refusals = delete $args{refusals} // 0;
+    my %value    = (
         socket_path => '/owned',
         pid         => 123,
         start_time  => 456,
@@ -86,6 +89,15 @@ sub start ($binary, $daemon, %args) {
                 $done->(
                     result(
                         stderr     => "no server running on /owned\n",
+                        exit_code  => 1,
+                        raw_status => 256
+                    )
+                );
+            }
+            elsif ($first eq 'if-shell' && $refusals-- > 0) {
+                $done->(
+                    result(
+                        stderr     => "unknown command: libtmux-refused\n",
                         exit_code  => 1,
                         raw_status => 256
                     )
@@ -129,11 +141,22 @@ my $supported = start('3.8', '3.7');
 T2->ok($supported->{value} isa LibTmux::Program,
     'a daemon at the first release that runs programs starts one');
 my @started = (
-    '-V',         'display-message', 'new-session', 'set-option',
-    'set-option', 'clear-history',   'respawn-pane'
+    '-V',       'display-message', 'new-session', 'display-message',
+    'if-shell', 'set-option',      'set-option',  'clear-history',
+    'respawn-pane'
 );
 T2->is($supported->{sent}, \@started,
     'retention is set on the placeholder before the program replaces it');
+T2->is(
+    start('3.8', '3.7', refusals => 1)->{sent},
+    [@started[0 .. 2], @started[3 .. 8], @started[3 .. 8]],
+    'a refused call is sent again after another read'
+);
+my $never = start('3.8', '3.7', refusals => 99);
+T2->ok(blessed($never->{error}) && $never->{error}->isa('LibTmux::X::Codec'),
+    'a call that tmux keeps refusing fails')
+    or T2->diag($never->{error} // 'no error');
+
 T2->is(start('3.8', undef)->{sent}[2],
     'new-session', 'with no daemon the checked executable starts one');
 

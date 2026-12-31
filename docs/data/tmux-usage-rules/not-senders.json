@@ -203,7 +203,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "->then(sub { $self->_cmd_op(['kill-pane', '-t', $pane]) })"
+          "sub { ['kill-pane', '-t', $pane] })->then(sub { undef })->catch("
         ]
       },
       {

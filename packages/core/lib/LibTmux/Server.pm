@@ -604,6 +604,52 @@ sub _program_op ($self, $program, @tokens) {
     );
 }
 
+# tmux has no such command: a call that reaches it fails there, before the
+# commands that follow.
+my $REFUSAL = 'libtmux-refused';
+
+# The first command of a call whose others may act only on what an earlier
+# read saw. The comparison alone would pass when tmux cuts both sides off.
+sub _guard ($target, $row, @fields) {
+    my $seen = join '/', map { "#{$_}" } @fields;
+    my $held = join '/', $row->@{@fields};
+    return [
+        'if-shell', '-F', '-t', $target, "#{?#{==:$seen,$held},#{pid},}",
+        '',         $REFUSAL
+    ];
+}
+
+# Run an operation that starts with a guard, and build it again from a fresh
+# read when the guard refused it.
+sub _guarded_op ($self, $build, $left = $ATTEMPTS) {
+    return $build->()->catch(
+        sub ($error) {
+            die $error
+                unless blessed($error)
+                && $error->isa('LibTmux::X::Command')
+                && $error->message =~ /unknown command: $REFUSAL/;
+            return $self->_guarded_op($build, $left - 1) if $left > 1;
+            LibTmux::X::Codec->throw(
+                message => "tmux refused the commands $ATTEMPTS times");
+        }
+    );
+}
+
+# Act on the program's pane only while the daemon that made it answers.
+sub _held_op ($self, $program, $commands) {
+    return $self->_guarded_op(
+        sub {
+            $self->_program_op($program)->then(
+                sub ($row) {
+                    $self->_chain_op(
+                        _guard($program->pane_id, $row, qw(pid start_time)),
+                        $commands->());
+                }
+            );
+        }
+    );
+}
+
 # tmux executes two or more arguments itself. It hands a single argument to a
 # shell, and writes its own PATH, PWD, SHELL and TMUX_PANE over the values -e
 # gives, so env starts those. env takes the environment as arguments: none of
@@ -653,12 +699,19 @@ sub _place_op ($self, $args, $stop) {
     my @create = ('-d', '-P', '-F', LibTmux::Codec->format(@fields));
     my @wait   = ('--', '/bin/sh', '-c', 'read -r line', $mark);
     my $create = exists $args->{session}
-        ? $self->_target_op('session', $args->{session})->then(
-        sub ($target) {
-            my ($id, $identity) = @$target;
-            $self->_supported($identity->{version}, 'program_owned');
-            $stop->();
-            return $self->_cmd_op(['new-window', @create, '-t', "$id:", @wait]);
+        ? $self->_guarded_op(
+        sub {
+            $self->_target_op('session', $args->{session})->then(
+                sub ($target) {
+                    my ($id, $identity) = @$target;
+                    $self->_supported($identity->{version}, 'program_owned');
+                    $stop->();
+                    return $self->_chain_op(
+                        _guard("$id:", $identity, qw(pid start_time)),
+                        ['new-window', @create, '-t', "$id:", @wait]
+                    );
+                }
+            );
         }
         )
         : $self->_identity_op->then(sub ($identity) { $identity->{version} })
@@ -711,7 +764,11 @@ sub _placed_program ($row) {
 # Remove the pane a failed start created and report why the start failed.
 sub _undo_op ($self, $row, $error) {
     my $fail = sub { die $error };
-    return $self->_raw_op(['kill-pane', '-t', $row->{pane_id}])
+
+    # Another daemon answers now.
+    $fail->() if blessed($error) && $error->isa('LibTmux::X::StaleReference');
+    return $self->_held_op(_placed_program($row),
+        sub { ['kill-pane', '-t', $row->{pane_id}] })
         ->then($fail)
         ->catch($fail);
 }
@@ -749,13 +806,8 @@ sub _start_program_op ($self, %args) {
             push @run, ['clear-history', '-t', $pane];
             push @run, ['respawn-pane', '-k', '-t', $pane, @command];
             my $program = _placed_program($placed);
-            return LibTmux::Operation->value(undef)->then(
-                sub {
-                    $stop->();
-                    $self->_chain_op(@run);
-                }
-            )->then(
-                sub {
+            return $self->_held_op($program, sub { $stop->(); @run })->then(
+                sub ($result) {
                     $stop->();
                     return $program;
                 }
@@ -1061,16 +1113,13 @@ sub _prepare ($self, $name, %args) {
         # tmux reads the count as an int and, given one it cannot read,
         # captures the visible screen alone.
         my $from = $lines < 2**31 ? $lines : 2**31 - 1;
-        return $self->_program_op($args{program})->then(
-            sub {
-                $self->_cmd_op(
-                    ['capture-pane', '-p', '-J', '-t', $pane, '-S', -$from]);
-            }
-        )->then(
+        return $self->_held_op($args{program},
+            sub { ['capture-pane', '-p', '-J', '-t', $pane, '-S', -$from] })
+            ->then(
             sub ($result) {
                 LibTmux::Program::_screen($result->stdout, $lines, $bytes);
             }
-        );
+            );
     }
     if ($name eq 'terminate_program') {
         my ($signal, $known) =
@@ -1100,10 +1149,8 @@ sub _prepare ($self, $name, %args) {
     }
     if ($name eq 'close_program') {
         my $pane = $args{program}->pane_id;
-        return $self->_program_op($args{program})
-            ->then(sub { $self->_cmd_op(['kill-pane', '-t', $pane]) })
-            ->then(sub { undef })
-            ->catch(
+        return $self->_held_op($args{program},
+            sub { ['kill-pane', '-t', $pane] })->then(sub { undef })->catch(
             sub ($error) {
 
                 # The pane cannot outlive its daemon generation.
@@ -2052,7 +2099,8 @@ a mark of its own, so the pane is found even when tmux cuts its answer off, as
 it does from 3.7 when a format takes more than 100 ms
 (L<format.c|https://github.com/tmux/tmux/blob/3.7/format.c#L124-L125>), or
 gives none before the command timeout. The pane stays when tmux does not
-answer the removal either.
+answer the removal either. A daemon that takes the socket during the start
+throws L<LibTmux::X/StaleReference>, and its panes are left alone.
 
     my $program = $server->start_program(command => ['make', 'test']);
 

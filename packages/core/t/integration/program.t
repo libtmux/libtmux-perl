@@ -179,6 +179,100 @@ sub cut_answers ($server, $keep) {
     T2->is(holders($server), $before, 'and removes the pane tmux had created');
 }
 
+# Another daemon takes the socket just before a command is sent. Its panes
+# have the same IDs.
+sub other_daemon ($server, $root, $command, $code) {
+    my $others;
+    answered(
+        sub ($argv, $send) {
+            return $send->() if $others || !sends($argv, $command);
+            $server->kill_server;
+            delete $server->{fixture_pid};
+            eventually(
+                sub {
+                    try { $server->cmd('list-sessions'); return false }
+                    catch ($error) { return true }
+                },
+                'the end of the first daemon'
+            );
+            $server->new_session(
+                name    => 'other',
+                command => ['/bin/sleep', '120']
+            );
+            $server->cmd('split-window', '-d', '-t', 'other:', '/bin/sleep',
+                '120');
+            $others = holders($server);
+            return $send->();
+        },
+        $code
+    );
+    return $others;
+}
+
+sub other_daemons () {
+    my %call = (
+        'a start' => [
+            'respawn-pane',
+            sub ($server, $program) {
+                $server->start_program(command => ['/bin/sleep', '60']);
+            }
+        ],
+        'a cancelled start' => [
+            'respawn-pane',
+            sub ($server, $program) {
+                my $asked = 0;
+                $server->_run(
+                    $server->_operation(
+                        'start_program',
+                        {command => ['/bin/sleep', '60']},
+                        -gone => sub { ++$asked > 2 }
+                    )
+                );
+            }
+        ],
+        'close_program' => [
+            'kill-pane',
+            sub ($server, $program) {
+                $server->close_program(program => $program);
+            }
+        ],
+        'capture_program' => [
+            'capture-pane',
+            sub ($server, $program) {
+                $server->capture_program(program => $program);
+            }
+        ]
+    );
+    for my $name (sort keys %call) {
+        my ($command, $code) = $call{$name}->@*;
+        LibTmuxFixture->run(
+            sub ($server, $root) {
+                $server->new_session(
+                    name    => 'keep',
+                    command => ['/bin/sleep', '120']
+                );
+                my $program =
+                    $server->start_program(command => ['/bin/sleep', '120'])
+                    if $command ne 'respawn-pane';
+                my $others = other_daemon(
+                    $server, $root, $command,
+                    sub {
+                        if ($command eq 'kill-pane') {
+                            $code->($server, $program);
+                            return;
+                        }
+                        failure(sub { $code->($server, $program) },
+                            'StaleReference',
+                            "$name reports that another daemon answers");
+                    }
+                );
+                T2->is(holders($server), $others,
+                    "$name leaves the panes of another daemon as they were");
+            }
+        );
+    }
+}
+
 LibTmuxFixture->run(
     sub ($server, $root) {
         my $keep = $server->new_session(
@@ -475,6 +569,7 @@ LibTmuxFixture->run(
         kill 'KILL', $pid;
 
         cut_answers($server, $keep);
+        other_daemons();
     }
 );
 T2->done_testing;
