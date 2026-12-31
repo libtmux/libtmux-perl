@@ -186,17 +186,46 @@ sub _whole ($line, @fields) {
     return \%row;
 }
 
+# The first whole row among the lines of a reply.
+sub _first_whole ($text, @fields) {
+    for my $line (split /^/, $text) {
+        my $row = _whole($line, @fields);
+        return $row if $row;
+    }
+    return undef;
+}
+
+# What a tmux call printed, with the error where it exited with another code
+# than 0. A hook of the user's runs in the call that sets it off: it can print
+# into the reply and fail the call after its commands have all run. So what
+# the reply holds tells whether they did.
+sub _reply_op ($self, $operation) {
+    return $operation->then(sub ($result) { return {text => $result->stdout} })
+        ->catch(\&_failed);
+}
+
+sub _failed ($error) {
+    die $error
+        unless blessed($error)
+        && grep { $error->isa("LibTmux::X::$_") }
+        qw(Command NoSuchTarget NoServer);
+    return {text => $error->result->stdout, error => $error};
+}
+
 sub _record_op ($self, $target, $fields, $left = $ATTEMPTS) {
-    return $self->_cmd_op(
-        [
-            'display-message', '-p',
-            '-t',              $target,
-            LibTmux::Codec->format(@$fields)
-        ]
+    return $self->_reply_op(
+        $self->_cmd_op(
+            [
+                'display-message', '-p',
+                '-t',              $target,
+                LibTmux::Codec->format(@$fields)
+            ]
+        )
     )->then(
-        sub ($result) {
-            my $row = _whole($result->stdout, @$fields);
-            return $row                                           if $row;
+        sub ($reply) {
+            my $row = _first_whole($reply->{text}, @$fields);
+            return $row         if $row;
+            die $reply->{error} if $reply->{error};
             return $self->_record_op($target, $fields, $left - 1) if $left > 1;
             LibTmux::X::Codec->throw(
                 message => "tmux gave no whole record in $ATTEMPTS replies: "
@@ -210,7 +239,12 @@ sub _identity_op ($self, $left = $ATTEMPTS) {
     my $format = LibTmux::Codec->format(@fields);
     return $self->_cmd_op(['display-message', '-p', $format])->then(
         sub ($result) {
-            my $row = _whole($result->stdout, @fields);
+            return {text => $result->stdout};
+        }
+    )->catch(\&_failed)->then(
+        sub ($reply) {
+            my $row = _first_whole($reply->{text}, @fields);
+            die $reply->{error}                   if !$row && $reply->{error};
             return $self->_identity_op($left - 1) if !$row && $left > 1;
             LibTmux::X::Codec->throw(
                 message => 'expected one server identity row')
@@ -697,11 +731,14 @@ my @PLACED = qw(socket_path pid start_time version
 # Find the pane whose placeholder was started with this mark.
 sub _marked_op ($self, $mark, $left = $ATTEMPTS) {
     my @fields = (@PLACED, 'pane_start_command', 'pid');
-    return $self->_cmd_op(
-        ['list-panes', '-a', '-F', LibTmux::Codec->format(@fields)])->then(
-        sub ($result) {
+    return $self->_reply_op(
+        $self->_cmd_op(
+            ['list-panes', '-a', '-F', LibTmux::Codec->format(@fields)]
+        )
+    )->then(
+        sub ($reply) {
             my $cut = false;
-            for my $line (split /^/, $result->stdout) {
+            for my $line (split /^/, $reply->{text}) {
                 my $row = _whole($line, @fields);
                 return $row
                     if $row && $row->{pane_start_command} =~ / \Q$mark\E\z/;
@@ -712,7 +749,7 @@ sub _marked_op ($self, $mark, $left = $ATTEMPTS) {
 'tmux cut the program receipt off and no pane bears its mark'
             );
         }
-        );
+    );
 }
 
 # Create a pane around a placeholder, a shell that waits, and return its row.
@@ -755,9 +792,12 @@ sub _place_op ($self, $args, $stop) {
             return $self->_cmd_op(['new-session', @create, @wait]);
         }
         );
-    return $create->then(
-        sub ($result) {
-            return _whole($result->stdout, @fields) // $self->_marked_op($mark);
+    return $self->_reply_op($create)->then(
+        sub ($reply) {
+            my $row = _first_whole($reply->{text}, @fields);
+            return $row if $row;
+            return $self->_marked_op($mark)
+                ->catch(sub ($error) { die $reply->{error} // $error });
         }
     )->catch(
         sub ($error) {
@@ -832,6 +872,17 @@ sub _start_program_op ($self, %args) {
             push @run, ['clear-history', '-t', $pane];
             push @run, ['respawn-pane', '-k', '-t', $pane, @command];
 
+            # Each answer has 100 ms of its own. The first comes before any
+            # other command: a hook of the user's can make tmux wait after
+            # one, and 3.8 forgets the process of a program that ends then.
+            my @process = qw(pane_pid pid);
+            my $ask     = [
+                'display-message', '-p',
+                '-t',              $pane,
+                LibTmux::Codec->format(@process)
+            ];
+            push @run, $ask;
+
             # From 3.8 a respawn runs this hook. It is set after the
             # program's own respawn, so it marks the next one.
             push @run,
@@ -840,28 +891,21 @@ sub _start_program_op ($self, %args) {
                 'pane-created', 'set-option -p @libtmux_respawned 1'
                 ]
                 if $self->at_least($placed->{version}, '3.8');
-
-            # Each reply has 100 ms of its own.
-            my @process = qw(pane_pid pid);
-            push @run,
-                (
-                [
-                    'display-message', '-p',
-                    '-t',              $pane,
-                    LibTmux::Codec->format(@process)
-                ]
-                ) x 3;
+            push @run, ($ask) x 2;
             my $waits =
                 LibTmux::Program::_recorded($placed->@{qw(pane_pid pid)});
             my $holder = _placed_program($placed, $waits);
-            return $self->_held_op($holder, sub { $stop->(); @run })->then(
-                sub ($result) {
-                    $stop->();
-                    my ($row) = grep { defined }
-                        map { _whole($_, @process) } split /^/, $result->stdout;
+            return $self->_reply_op(
+                $self->_held_op($holder, sub { $stop->(); @run }))->then(
+                sub ($reply) {
+
+                    # tmux answers only after it has run the program.
+                    my $row = _first_whole($reply->{text}, @process);
+                    die $reply->{error} if !$row && $reply->{error};
                     LibTmux::X::Codec->throw(message =>
                             'tmux gave no process ID for the program it started'
                     ) unless $row && $row->{pane_pid} =~ /\A[1-9][0-9]*\z/;
+                    $stop->();
                     my $process = LibTmux::Program::_recorded($row->{pane_pid},
                         $placed->{pid});
 
@@ -870,7 +914,7 @@ sub _start_program_op ($self, %args) {
                     $process->{started} //= '' if defined $waits->{started};
                     return _placed_program($placed, $process);
                 }
-            )->catch(sub ($error) { $self->_undo_op($placed, $error) });
+                )->catch(sub ($error) { $self->_undo_op($placed, $error) });
         }
     );
 }
@@ -1208,6 +1252,16 @@ sub _prepare ($self, $name, %args) {
         my $pane = $args{program}->pane_id;
         return $self->_held_op($args{program},
             sub { ['kill-pane', '-t', $pane] })->then(sub { undef })->catch(
+            sub ($error) {
+                die $error
+                    unless blessed($error)
+                    && $error->isa('LibTmux::X::Command');
+
+                # A hook that failed after the removal fails the call.
+                return $self->_program_op($args{program})
+                    ->then(sub { die $error });
+            }
+            )->catch(
             sub ($error) {
 
                 # The pane cannot outlive its daemon generation. One that
@@ -2152,6 +2206,11 @@ The connected daemon must provide the C<program-owned> capability, which
 starts at tmux 3.7. An older daemon throws
 L<LibTmux::X/Unsupported> before any session, window or pane is created, and
 so does an older executable when no daemon runs yet.
+
+A hook of yours that one of these tmux commands sets off runs in the same
+call. It can print, fail or take its time: the start goes by what tmux answers
+and still returns the program. A pane such a hook adds is not the program's
+and stays after L</close_program>, with its window and session.
 
 A failure after the pane exists removes it and rethrows. The placeholder bears
 a mark of its own, so the pane is found even when tmux cuts its answer off, as

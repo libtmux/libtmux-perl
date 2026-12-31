@@ -141,28 +141,27 @@ my $supported = start('3.8', '3.7');
 T2->ok($supported->{value} isa LibTmux::Program,
     'a daemon at the first release that runs programs starts one');
 my @started = (
-    '-V',       'display-message', 'new-session', 'display-message',
-    'if-shell', 'set-option',      'set-option',  'clear-history',
-    'respawn-pane'
+    '-V',           'display-message', 'new-session', 'display-message',
+    'if-shell',     'set-option',      'set-option',  'clear-history',
+    'respawn-pane', 'display-message'
 );
 T2->is(
     $supported->{sent},
-    [@started, ('display-message') x 3],
+    [@started, ('display-message') x 2],
     'retention is set on the placeholder before the program replaces it'
 );
 T2->is(
     start('3.8', '3.8')->{sent},
-    [@started, 'set-hook', ('display-message') x 3],
+    [@started, 'set-hook', ('display-message') x 2],
     'a daemon that runs hooks for a respawn gets one after the program is run'
 );
 T2->is(
     start('3.8', '3.7', refusals => 1)->{sent},
     [
-        @started[0 .. 2],
-        @started[3 .. 8],
-        ('display-message') x 3,
-        @started[3 .. 8],
-        ('display-message') x 3
+        @started,
+        ('display-message') x 2,
+        @started[3 .. 9],
+        ('display-message') x 2
     ],
     'a refused call is sent again after another read'
 );

@@ -139,11 +139,11 @@ sub cut_answers ($server, $keep) {
 
     # The command that starts the program is sent once, so its answer is left
     # whole here.
-    my $count = 0;
-    my $exit  = answered(
+    my %asked;
+    my $exit = answered(
         sub ($argv, $send) {
             my $result = $send->();
-            return $count++ % 2 || sends($argv, 'respawn-pane')
+            return $asked{"@$argv"}++ % 2 || sends($argv, 'respawn-pane')
                 ? $result
                 : cut($result);
         },
@@ -190,6 +190,64 @@ sub cut_answers ($server, $keep) {
         'a start reports that tmux did not answer in time'
     );
     T2->is(holders($server), $before, 'and removes the pane tmux had created');
+}
+
+# The user's hooks run in the calls that set them off. One can print into the
+# answer, fail the call or make tmux wait, after its commands have run.
+sub user_hooks ($server, $keep) {
+    my $before = holders($server);
+    my @exits  = (command => ['/bin/sh', '-c', 'exit 7'], timeout => 10);
+    my %body   = (
+        fails  => 'run-shell "exit 1"',
+        prints => 'run-shell "echo hook"',
+        waits  => 'run-shell "sleep 0.1"',
+        errs   => 'kill-pane -t %999'
+    );
+    for my $does (sort keys %body) {
+        my %exit;
+        my %hook = (
+            'after-new-window'      => [session => $keep],
+            'after-new-session'     => [],
+            'after-set-option'      => [],
+            'after-kill-pane'       => [],
+            'after-display-message' => []
+        );
+        for my $hook (sort keys %hook) {
+            $server->cmd('set-hook', '-g', $hook, $body{$does});
+            $exit{$hook} = outcome(
+                sub {
+                    $server->run_program(@exits, $hook{$hook}->@*)->{exit_code};
+                }
+            );
+            outcome(sub { $server->cmd('set-hook', '-gu', $hook) });
+        }
+        T2->is(
+            [\%exit,                       holders($server)],
+            [{map { $_ => 7 } keys %hook}, $before],
+            "a run goes on after a hook that $does and removes its pane"
+        );
+    }
+
+    # The active pane of the session is the hook's, not the program's.
+    $server->cmd(
+        'set-hook',          '-g',
+        'after-new-session', 'split-window -h "exec sleep 119"'
+    );
+    my $program = $server->start_program(command => ['/bin/sleep', '120']);
+    $server->cmd('set-hook', '-gu', 'after-new-session');
+    T2->is(
+        asked($server, $program, '#{pane_start_command}'),
+        '/bin/sleep 120',
+        'a hook that splits the window keeps its own pane'
+    );
+    $server->close_program(program => $program);
+    my @left = grep { index($before, $_) < 0 } split /^/, holders($server);
+    T2->like(
+        \@left,
+        [qr/\A%[0-9]+ [0-9]+ "exec sleep 119"\n\z/],
+        'and closing the program leaves that pane'
+    );
+    $server->cmd('kill-pane', '-t', (split ' ', $left[0])[0]);
 }
 
 # Another daemon takes the socket just before a command is sent. Its panes
@@ -736,6 +794,7 @@ LibTmuxFixture->run(
         recorded_process($server, $root, $version);
         respawned($server, $root, $version);
         cancelled_late($server);
+        user_hooks($server, $keep);
         other_daemons();
     }
 );
