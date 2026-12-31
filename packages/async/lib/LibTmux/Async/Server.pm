@@ -17,6 +17,7 @@ sub new ($class, %args) {
         transport  => $transport,
         loop       => $async{loop},
         operations => {},
+        kept       => {},
         next_id    => 0,
         closing    => false
     }, $class;
@@ -53,10 +54,61 @@ sub _submit ($self, $name, %args) {
     return $future;
 }
 
+# Run an operation to its end whatever its caller does. close waits for it,
+# so what a cancelled program run created is removed before the transport
+# stops.
+sub _keep ($self, $operation) {
+    my $future = $self->{loop}->new_future;
+    my $id     = ++$self->{next_id};
+    $self->{kept}{$id} = $future;
+    $future->on_ready(sub { delete $self->{kept}{$id} });
+    $operation->run(
+        sub ($request, $done, $fail) {
+            my $request_future = $self->{transport}->execute(%$request);
+            $request_future->on_done(sub ($result) { $done->($result) });
+            $request_future->on_fail(sub ($error) { $fail->($error) });
+            $request_future->on_cancel(
+                sub {
+                    $fail->(
+                        LibTmux::X::Cancelled->new(
+                            message => 'request was cancelled'
+                        )
+                    );
+                }
+            );
+            return sub { };
+        },
+        sub ($value) { $future->done($value) unless $future->is_ready },
+        sub ($error) { $future->fail($error) unless $future->is_ready }
+    );
+    return $future;
+}
+
+sub _finish_close ($self, $observer) {
+    if (my @kept = values $self->{kept}->%*) {
+        my $left = @kept;
+        $_->on_ready(sub { $self->_finish_close($observer) unless --$left })
+            for @kept;
+        return;
+    }
+    $self->{transport}->close->on_ready(
+        sub ($closed) {
+            return if $observer->is_ready;
+            if   ($closed->is_done) { $observer->done(undef) }
+            else                    { $observer->fail(scalar $closed->failure) }
+        }
+    );
+}
+
 sub close ($self) {
     $self->{closing} = true;
-    $_->cancel for values $self->{operations}->%*;
-    return $self->{transport}->close;
+
+    # Cancelling a composite drops the operations inside it from the hash.
+    my @active = values $self->{operations}->%*;
+    $_->cancel for @active;
+    my $observer = $self->{loop}->new_future;
+    $self->_finish_close($observer);
+    return $observer;
 }
 sub cmd      ($self, @argv)  { $self->_submit('cmd',      argv => \@argv) }
 sub listings ($self, $kind)  { $self->_submit('listings', kind => $kind) }
@@ -103,8 +155,30 @@ sub set_buffer    ($self, %args) { $self->_submit('set_buffer',    %args) }
 sub show_buffer   ($self, %args) { $self->_submit('show_buffer',   %args) }
 sub delete_buffer ($self, %args) { $self->_submit('delete_buffer', %args) }
 
+# A cancelled start is not dropped between two tmux commands: it runs on,
+# sees that its caller has gone, and removes the pane it created.
 sub start_program ($self, %args) {
-    $self->_submit('start_program', %args);
+    my $caller = $self->{loop}->new_future;
+    return $caller->fail(
+        LibTmux::Async::X::Closed->new(message => 'async server is closing'))
+        if $self->{closing};
+    my $operation;
+    try {
+        $operation = $self->{core}->_operation('start_program', \%args,
+            -gone => sub { $caller->is_cancelled });
+    }
+    catch ($error) { return $caller->fail($error) }
+    my $id = ++$self->{next_id};
+    $self->{operations}{$id} = $caller;
+    $caller->on_ready(sub { delete $self->{operations}{$id} });
+    $self->_keep($operation)->on_ready(
+        sub ($work) {
+            return if $caller->is_ready;
+            if   ($work->is_done) { $caller->done($work->get) }
+            else                  { $caller->fail(scalar $work->failure) }
+        }
+    );
+    return $caller;
 }
 
 sub poll_program ($self, %args) {
@@ -208,7 +282,15 @@ sub run_program ($self, %args) {
                     );
                 }
             );
-            $run->on_cancel(sub { $close->() if $program });
+
+            # Kept, so a facade that is closing still removes the pane.
+            $run->on_cancel(
+                sub {
+                    $self->_keep($self->{core}
+                            ->operation('close_program', program => $program))
+                        if $program;
+                }
+            );
             return $run;
         }
     );
@@ -243,10 +325,13 @@ applies to this facade. No event loop is run implicitly.
 =head2 close
 
 Cancel active operations, suppress subsequent command continuations, reject
-new operations, and return a fresh cleanup observer L<Future>. Only successful
-C<is_done> completion proves owned processes and pipes finished. Cancellation
-of an observer does not cancel cleanup. The caller must drive its borrowed
-loop through shutdown. No tmux server is destroyed by closing this facade.
+new operations, and return a fresh cleanup observer L<Future>. The removal of
+a pane that a cancelled L</start_program> or L</run_program> created is not
+cancelled: it finishes first, and its own failure is not reported. Only
+successful C<is_done> completion proves owned processes and pipes finished.
+Cancellation of an observer does not cancel cleanup. The caller must drive its
+borrowed loop through shutdown. No tmux server is destroyed by closing this
+facade.
 
 =head1 CORE OPERATIONS
 
@@ -430,8 +515,11 @@ See L<LibTmux::Server/batch> for arguments, returned value, and completion.
 =head2 start_program
 
 See L<LibTmux::Server/start_program> for arguments, returned value, and completion.
-Cancelling the Future while the program is starting can leave the pane that was
-being prepared, because the handle that names it has not been returned.
+Cancelling the Future while the program is starting does not stop the tmux
+command in flight: the start reads its answer, removes the pane it had
+created, and sends nothing else. A program that tmux had not been told to run
+by then is never run; one it had been told to run loses its pane as
+L</close_program> describes. L</close> waits for that removal.
 
 versionadded: 0.004
 
@@ -473,8 +561,7 @@ versionadded: 0.004
 See L<LibTmux::Server/run_program> for arguments, returned value, and completion.
 Cancelling the Future after the program started requests removal of its pane
 and does not wait for it; cancelling earlier is as L</start_program> describes.
-L</close> rejects that request, so let a run finish or cancel it before closing
-the facade.
+L</close> cancels a run the same way and waits for the removal.
 
 versionadded: 0.004
 

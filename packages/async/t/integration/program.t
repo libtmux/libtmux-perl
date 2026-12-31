@@ -157,9 +157,34 @@ LibTmuxFixture->run(
         T2->is($panes->(), $before,
             'cancelling a started run removes its pane');
 
+        # The loop is stepped by hand, so the cancel lands after tmux made
+        # the pane and before the start told it to run the program.
+        my $early = $async->start_program(
+            command => ['/bin/sh', '-c', 'touch "$1"', 'sh', "$root/early"]);
+        $loop->loop_once(0.05)
+            until $early->is_ready || $panes->()->@* > $before->@*;
+        T2->ok(!$early->is_ready, 'the start is cancelled while it runs');
+        $early->cancel;
+        $settle->(sub { $panes->()->@* == $before->@* });
+        T2->is($panes->(), $before,
+            'cancelling a start removes the pane it had created');
+        T2->ok(!-e "$root/early",
+            'a start cancelled before the program ran never runs it');
+
+        my $open = $async->run_program(
+            command => [
+                '/bin/sh',                    '-c',
+                'touch "$1"; exec sleep 120', 'sh',
+                "$root/open"
+            ]
+        );
+        $settle->(sub { -e "$root/open" });
+        $loop->await($async->snapshot);
         my $closed = $async->close;
         $loop->await($closed);
         T2->ok($closed->is_done, 'facade close proves owned job cleanup');
+        T2->is($panes->(), $before,
+            'closing the facade during a run removes its pane first');
         T2->is([map { $_->name } $sync->snapshot->sessions->@*],
             ['keep'], 'the session that existed before the runs survives');
     }

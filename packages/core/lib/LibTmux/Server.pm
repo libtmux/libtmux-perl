@@ -577,6 +577,14 @@ sub _start_program_op ($self, %args) {
     push @spawn, ('-c', _literal_format($args{cwd})) if exists $args{cwd};
     push @spawn, map { ('-e', $_ . '=' . $args{environment}{$_}) }
         sort keys %{$args{environment} // {}};
+    my $gone = $args{-gone} // sub { false };
+
+    # Thrown inside the start, so the pane it created is removed as after
+    # any other failure.
+    my $stop = sub {
+        LibTmux::X::Cancelled->throw(message => 'program start was cancelled')
+            if $gone->();
+    };
     my @gates   = qw(program_owned program_argv);
     my @fields  = qw(socket_path pid start_time session_id window_id pane_id);
     my @create  = ('-d', '-P', '-F', LibTmux::Codec->format(@fields));
@@ -610,6 +618,7 @@ sub _start_program_op ($self, %args) {
     # runs and a program that exits at once is still kept.
     return $session->then(
         sub ($argv) {
+            $stop->();
             $self->_cmd_op([@$argv, '--', $^X, '-e', 'sleep']);
         }
     )->then(
@@ -636,6 +645,7 @@ sub _start_program_op ($self, %args) {
                 }
             )->then(
                 sub {
+                    $stop->();
                     $self->_cmd_op(
                         [
                             'respawn-pane', '-k', '-t', $pane,
@@ -643,7 +653,7 @@ sub _start_program_op ($self, %args) {
                         ]
                     );
                 }
-            )->then(sub { $program })->catch(
+            )->then(sub { $stop->(); $program })->catch(
                 sub ($error) {
                     my $undo = sub { die $error };
                     $self->_raw_op(['kill-pane', '-t', $pane])
@@ -1078,7 +1088,12 @@ sub _prepare ($self, $name, %args) {
     LibTmux::X::InvalidArgument->throw(message => "unknown operation $name");
 }
 
-sub operation ($self, $name, %args) {
+sub operation ($self, $name, %args) { $self->_operation($name, \%args) }
+
+# The async facade adds what no caller may pass: a probe that tells a program
+# start its caller has given up.
+sub _operation ($self, $name, $given, %private) {
+    my %args = %$given;
     $self->_validate_options($name, \%args);
     for my $key (qw(argv keys command)) {
         $args{$key} = [$args{$key}->@*] if ref($args{$key}) eq 'ARRAY';
@@ -1091,7 +1106,7 @@ sub operation ($self, $name, %args) {
         require LibTmux::QueryPlan;
         return LibTmux::Operation->value(LibTmux::QueryPlan->new(%args));
     }
-    my $operation = $self->_prepare($name, %args);
+    my $operation = $self->_prepare($name, %args, %private);
     return $self->_binary_op->then(sub { $operation });
 }
 
