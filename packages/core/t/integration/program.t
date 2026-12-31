@@ -38,7 +38,7 @@ sub refusals ($server, $version) {
             scalar(
                 ref($caught) eq 'LibTmux::X::Unsupported'
                     && $error eq
-                    "program-owned needs tmux 3.6 or newer; found $version"
+                    "program-owned needs tmux 3.7 or newer; found $version"
             ),
             "$name is refused on tmux $version"
         );
@@ -59,7 +59,7 @@ LibTmuxFixture->run(
             $server->cmd('display-message', '-p', '#{version}')->stdout =~
             s/\n\z//r;
         return refusals($server, $version)
-            unless $server->at_least($version, '3.6');
+            unless $server->at_least($version, '3.7');
         my $panes = sub {
             [sort map { $_->id } $server->snapshot->panes->@*]
         };

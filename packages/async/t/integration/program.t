@@ -29,7 +29,7 @@ LibTmuxFixture->run(
         my $version =
             $sync->cmd('display-message', '-p', '#{version}')->stdout =~
             s/\n\z//r;
-        if (!$sync->at_least($version, '3.6')) {
+        if (!$sync->at_least($version, '3.7')) {
             my %calls = LibTmuxFixture->program_calls($sync);
             for my $name (sort keys %calls) {
                 my $future = $async->$name($calls{$name}->@*);
@@ -42,7 +42,7 @@ LibTmuxFixture->run(
                     scalar(
                         ref($caught) eq 'LibTmux::X::Unsupported'
                             && $error eq
-"program-owned needs tmux 3.6 or newer; found $version"
+"program-owned needs tmux 3.7 or newer; found $version"
                     ),
                     "an async $name is refused on tmux $version"
                 );

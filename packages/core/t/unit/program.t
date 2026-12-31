@@ -81,7 +81,7 @@ sub failure ($code, $type, $label) {
     T2->ok(blessed($caught) && $caught->isa("LibTmux::X::$type"), $label);
 }
 
-my $supported = start('3.8', '3.6');
+my $supported = start('3.8', '3.7');
 T2->ok($supported->{value} isa LibTmux::Program,
     'a daemon at the first release that runs programs starts one');
 T2->is(
@@ -95,11 +95,11 @@ T2->is(
 T2->is(start('3.8', undef)->{sent}[2],
     'new-session', 'with no daemon the checked executable starts one');
 
-my $older = start('3.8', '3.5a');
-refused($older, ['-V', 'display-message'], 'daemon 3.5a under executable 3.8');
+my $older = start('3.8', '3.6b');
+refused($older, ['-V', 'display-message'], 'daemon 3.6b under executable 3.8');
 T2->like(
     $older->{error}->message,
-    qr/\Aprogram-owned needs tmux 3\.6 or newer; found 3\.5a\z/,
+    qr/\Aprogram-owned needs tmux 3\.7 or newer; found 3\.6b\z/,
     'the refusal names the capability and the release it starts at'
 );
 refused(
@@ -108,9 +108,9 @@ refused(
     'daemon 3.3a with a session target'
 );
 refused(
-    start('3.5a', undef),
+    start('3.6b', undef),
     ['-V', 'display-message'],
-    'no daemon and executable 3.5a'
+    'no daemon and executable 3.6b'
 );
 refused(start('3.2a', '3.8'), ['-V'], 'executable 3.2a');
 {
@@ -201,30 +201,30 @@ sub handled ($name, $daemon, %pane) {
         delivered => $delivered
     };
 }
-my $running = handled('terminate_program', '3.6');
+my $running = handled('terminate_program', '3.7');
 T2->is([$running->{value} ? 1 : 0, $running->{delivered}],
     [1, 1], 'terminate signals the PID of a running pane');
-my $ended = handled('terminate_program', '3.6', dead => '1', status => '0');
+my $ended = handled('terminate_program', '3.7', dead => '1', status => '0');
 T2->is([$ended->{value} ? 1 : 0, $ended->{delivered}],
     [0, 0], 'terminate leaves the PID of a program that ended alone');
 
 # tmux reports -1 for a pane whose respawn failed at fork.
 for my $pid (-1, 0, '', '12x') {
-    my $attempt = handled('terminate_program', '3.6', pid => $pid);
+    my $attempt = handled('terminate_program', '3.7', pid => $pid);
     T2->ok(
         scalar(ref($attempt->{error}) eq 'LibTmux::X::Codec' && !@kills),
         "terminate refuses the pane PID '$pid' and signals nothing"
     ) or T2->diag("signalled: @{[map { \"@$_\" } @kills]}");
 }
 $kill_fails = ESRCH;
-my $gone = handled('terminate_program', '3.6');
+my $gone = handled('terminate_program', '3.7');
 T2->is(
     [$gone->{value}, $gone->{error}],
     [false,          undef],
     'a PID that is gone by the signal is an ended program'
 );
 $kill_fails = EPERM;
-my $denied = handled('terminate_program', '3.6');
+my $denied = handled('terminate_program', '3.7');
 T2->ok(
     scalar(
         ref($denied->{error}) eq 'LibTmux::X::Transport'
@@ -236,8 +236,8 @@ T2->ok(
 $kill_fails = 0;
 
 for my $name (qw(poll capture terminate close)) {
-    my $attempt = handled("${name}_program", '3.5a');
-    refused($attempt, ['display-message'], "${name}_program on daemon 3.5a");
+    my $attempt = handled("${name}_program", '3.6b');
+    refused($attempt, ['display-message'], "${name}_program on daemon 3.6b");
     T2->is($attempt->{delivered}, 0, 'a refused terminate signals nothing')
         if $name eq 'terminate';
 }

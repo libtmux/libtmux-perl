@@ -37,7 +37,7 @@ sub test_tmux ($class = undef) {
 
 # Perl code for a test program to run after its last output and before it
 # exits. tmux can drop what a program wrote just before it exited, on every
-# release and more often before 3.7. It answers a cursor position query only
+# release that runs a program. It answers a cursor position query only
 # after it has drawn everything written before the query, so the program
 # outlives its output.
 # The code holds no single quote, so a shell script can quote it.
