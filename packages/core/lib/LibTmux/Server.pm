@@ -1932,6 +1932,10 @@ that exits at once. Merged stdout and stderr are rendered by the terminal;
 there is no separate byte stream. Send input to L<LibTmux::Program/pane_id>
 with L</send_text> or L</send_keys>.
 
+C<environment> gives NAME/value pairs to the program. Each pair is an argument
+of the tmux command that starts it, so this host's process list shows the
+values while that command runs. Do not pass a secret this way.
+
 A program that cannot be executed does not fail the start. The pane's process
 prints the program name and the system's reason and exits with code 127, as a
 shell reports it, so L</wait_program> returns C<exit_code> 127 and
@@ -1973,10 +1977,11 @@ versionadded: 0.004
 C<wait_program(program =E<gt> Program, timeout =E<gt> seconds?)>.
 
 Poll the L<LibTmux::Program> until it ends and return the hash reference
-L</poll_program> describes. Without C<timeout> the wait has no deadline. When
-C<timeout> passes first the method throws L<LibTmux::X/Timeout> and leaves the
-program running, so wait again, call L</terminate_program>, or call
-L</close_program>.
+L</poll_program> describes. Without C<timeout> the wait has no deadline.
+C<timeout> is a number of seconds above zero and at most 86400; another value
+throws L<LibTmux::X/InvalidArgument>. When C<timeout> passes first the method
+throws L<LibTmux::X/Timeout> and leaves the program running, so wait again,
+call L</terminate_program>, or call L</close_program>.
 
     my $exit = $server->wait_program(program => $program, timeout => 60);
 
