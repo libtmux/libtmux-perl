@@ -535,10 +535,10 @@ sub _supported ($self, $version, @keys) {
     return;
 }
 
-# One read names the daemon generation and the pane, so neither can change
-# between a generation check and the answer.
+# One read names the daemon's release and generation and the pane, so none
+# can change between a check and the answer.
 sub _program_op ($self, $program, @tokens) {
-    my @fields = (qw(socket_path pid start_time pane_id), @tokens);
+    my @fields = (qw(socket_path pid start_time version pane_id), @tokens);
     return $self->_cmd_op(
         [
             'display-message', '-p',
@@ -552,6 +552,7 @@ sub _program_op ($self, $program, @tokens) {
                 unless @$rows == 1;
             my %row;
             @row{@fields} = $rows->[0]->@*;
+            $self->_supported($row{version}, 'program_owned');
             LibTmux::X::StaleReference->throw(
                 message => 'program belongs to another server generation')
                 unless $row{socket_path} eq $program->server_id
@@ -576,7 +577,7 @@ sub _start_program_op ($self, %args) {
     push @spawn, ('-c', _literal_format($args{cwd})) if exists $args{cwd};
     push @spawn, map { ('-e', $_ . '=' . $args{environment}{$_}) }
         sort keys %{$args{environment} // {}};
-    my @gates   = qw(program_argv program_owned);
+    my @gates   = qw(program_owned program_argv);
     my @fields  = qw(socket_path pid start_time session_id window_id pane_id);
     my @create  = ('-d', '-P', '-F', LibTmux::Codec->format(@fields));
     my $session = exists $args{session}
@@ -1462,7 +1463,9 @@ something the application shows before relying on the output.
 B<Running a program.> Start a program from an argument array in a pane this
 library creates, wait for it to exit, and read its exit code or signal and the
 end of its output. The program keeps its pane after it exits, so a program that
-exits at once is still read. Closing removes that pane and nothing else.
+exits at once is still read. Closing removes that pane and nothing else. These
+methods need tmux 3.6 or newer: on an older daemon each one throws
+L<LibTmux::X/Unsupported> and changes nothing.
 
 =over 4
 
@@ -1890,10 +1893,11 @@ that exits at once. Merged stdout and stderr are rendered by the terminal;
 there is no separate byte stream. Send input to L<LibTmux::Program/pane_id>
 with L</send_text> or L</send_keys>.
 
-The connected daemon must provide the C<program-argv> and C<program-owned>
-capabilities, which every supported tmux release does. An older daemon throws
-L<LibTmux::X/Unsupported> before any session, window or pane is created. A
-failure after the pane exists removes it and rethrows.
+The connected daemon must provide the C<program-owned> and C<program-argv>
+capabilities, which start at tmux 3.6. An older daemon throws
+L<LibTmux::X/Unsupported> before any session, window or pane is created, and
+so does an older executable when no daemon runs yet. A failure after the pane
+exists removes it and rethrows.
 
     my $program = $server->start_program(command => ['make', 'test']);
 
@@ -1911,7 +1915,9 @@ C<signal_name> to its name without C<SIG>, and leaves C<exit_code> C<undef>.
 A program that closed its terminal and still runs has not ended.
 
 Performs one read. A removed pane throws L<LibTmux::X/NoSuchTarget> and a
-restarted daemon throws L<LibTmux::X/StaleReference>.
+restarted daemon throws L<LibTmux::X/StaleReference>. A daemon older than tmux
+3.6 throws L<LibTmux::X/Unsupported>, here and in every method that takes a
+L<LibTmux::Program>, and the pane is left as it was.
 
     my $exit = $server->poll_program(program => $program);
 
@@ -1947,9 +1953,9 @@ The read works while the program runs and after it exits, until
 L</close_program>.
 
 The end of a program's output can be missing when the program exits right
-after writing. This holds on every tmux release tested, 3.3a through 3.8, and
-is more likely before 3.7. tmux closes the pane's terminal when it collects
-the program (L<server-fn.c|https://github.com/tmux/tmux/blob/3.3a/server-fn.c#L319-L327>).
+after writing. This holds on every tmux release that runs a program, and is
+more likely before 3.7. tmux closes the pane's terminal when it collects
+the program (L<server-fn.c|https://github.com/tmux/tmux/blob/3.6/server-fn.c#L320-L329>).
 Before 3.7 it first waits for output still pending in that terminal only when
 the pane has a pipe open
 (L<window.c|https://github.com/tmux/tmux/blob/3.6b/window.c#L370-L384>). From
@@ -2003,9 +2009,9 @@ A failure, including L<LibTmux::X/Timeout> when C<timeout> passes, is rethrown
 after the pane is removed, so a program that outlives its timeout is ended.
 
 C<output> can lack the end of the output of a program that exits right after
-writing, on every tmux release tested and more often before 3.7, as
-L</capture_program> explains. C<exit_code>, C<signal> and C<signal_name> are
-exact on every release.
+writing, on every tmux release that runs a program and more often before 3.7,
+as L</capture_program> explains. C<exit_code>, C<signal> and C<signal_name>
+are exact on every one of them.
 
     my $result = $server->run_program(command => ['sh', '-c', 'exit 7']);
     say $result->{exit_code};

@@ -23,6 +23,37 @@ LibTmuxFixture->run(
             [sort map { $_->id } $sync->snapshot->panes->@*]
         };
         my $before = $panes->();
+
+        # On a daemon older than the release the registry names, every
+        # program Future fails and the daemon keeps what it had.
+        my $version =
+            $sync->cmd('display-message', '-p', '#{version}')->stdout =~
+            s/\n\z//r;
+        if (!$sync->at_least($version, '3.6')) {
+            my %calls = LibTmuxFixture->program_calls($sync);
+            for my $name (sort keys %calls) {
+                my $future = $async->$name($calls{$name}->@*);
+                $loop->await($future);
+                my ($caught) = $future->failure;
+                my $error = blessed($caught) ? $caught->message : 'no failure';
+                T2->note(
+                    "$name on tmux $version: " . ref($caught) . ": $error");
+                T2->ok(
+                    scalar(
+                        ref($caught) eq 'LibTmux::X::Unsupported'
+                            && $error eq
+"program-owned needs tmux 3.6 or newer; found $version"
+                    ),
+                    "an async $name is refused on tmux $version"
+                );
+            }
+            $loop->await($async->close);
+            T2->is($panes->(), $before,
+                'refused async program runs leave every pane as it was');
+            T2->is([map { $_->name } $sync->snapshot->sessions->@*],
+                ['keep'], 'the session that existed before the runs survives');
+            return;
+        }
         my $settle = sub ($done) {
             for (1 .. 200) {
                 last if $done->();

@@ -57,6 +57,32 @@ sub drawn_code ($class = undef) {
 # The same wait as a command, for a shell program to run as "$@".
 sub drawn ($class = undef) { ($^X, '-e', drawn_code()) }
 
+# Every program method with arguments for a test of a daemon that must refuse
+# them. The handle names the pane the daemon already has, so a method that is
+# not refused signals or removes that pane.
+sub program_calls ($class, $server) {
+    my @pane = split /\t/,
+        $server->cmd('display-message', '-p',
+        "#{socket_path}\t#{pid}/#{start_time}\t#{pane_id}")->stdout =~
+        s/\n\z//r;
+    my $handle = LibTmux::Program->_new(
+        server_id  => $pane[0],
+        generation => $pane[1],
+        pane_id    => $pane[2]
+    );
+    my @program = (command => ['/bin/sh', '-c', 'exit 7']);
+    my @handle  = (program => $handle);
+    return (
+        start_program     => [@program],
+        run_program       => [@program, timeout => 10],
+        poll_program      => [@handle],
+        wait_program      => [@handle, timeout => 1],
+        capture_program   => [@handle],
+        terminate_program => [@handle],
+        close_program     => [@handle]
+    );
+}
+
 sub run ($class, $code, %args) {
     my %allowed = map { $_ => true } qw(executable timeout max_output env);
     die 'fixture selectors/configuration cannot be overridden'

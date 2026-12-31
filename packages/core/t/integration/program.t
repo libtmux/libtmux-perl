@@ -14,12 +14,52 @@ sub failure ($code, $type, $label) {
     T2->ok(blessed($caught) && $caught->isa("LibTmux::X::$type"), $label)
         or T2->diag($caught // 'no exception');
 }
+
+# On a daemon older than the release the registry names, every program method
+# is refused and the daemon keeps what it had.
+sub refusals ($server, $version) {
+    my $listing = sub {
+        join '',
+            map { $server->cmd(@$_)->stdout } (
+            ['list-sessions', '-F', 'session #{session_id} #{session_name}'],
+            ['list-panes',    '-a', '-F', 'pane #{pane_id} pid #{pane_pid}']
+            );
+    };
+    my $before = $listing->();
+    my %calls  = LibTmuxFixture->program_calls($server);
+    for my $name (sort keys %calls) {
+        my $caught;
+        try { $server->$name($calls{$name}->@*) } catch ($e) {
+            $caught = $e
+        }
+        my $error = blessed($caught) ? $caught->message : 'no exception';
+        T2->note("$name on tmux $version: " . ref($caught) . ": $error");
+        T2->ok(
+            scalar(
+                ref($caught) eq 'LibTmux::X::Unsupported'
+                    && $error eq
+                    "program-owned needs tmux 3.6 or newer; found $version"
+            ),
+            "$name is refused on tmux $version"
+        );
+    }
+    T2->note("before:\n${before}after:\n" . $listing->());
+    T2->is($listing->(), $before,
+        'a refused program run leaves every session and pane as it was');
+    T2->is([map { $_->name } $server->snapshot->sessions->@*],
+        ['keep'], 'the session that existed before the calls survives');
+}
 LibTmuxFixture->run(
     sub ($server, $root) {
         my $keep = $server->new_session(
             name    => 'keep',
             command => ['/bin/sleep', '120']
         );
+        my $version =
+            $server->cmd('display-message', '-p', '#{version}')->stdout =~
+            s/\n\z//r;
+        return refusals($server, $version)
+            unless $server->at_least($version, '3.6');
         my $panes = sub {
             [sort map { $_->id } $server->snapshot->panes->@*]
         };

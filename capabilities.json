@@ -9,7 +9,7 @@
       "id": "program-argv",
       "name": "Literal program arguments",
       "summary": "Start a program from an executable and literal arguments that no shell reads.",
-      "since": "3.3a",
+      "since": "3.6",
       "handling": "refuse",
       "error": "LibTmux::X::Unsupported",
       "apis": [
@@ -31,7 +31,7 @@
       "id": "program-owned",
       "name": "Owned terminal programs",
       "summary": "Start a terminal program and collect its output, status and cleanup.",
-      "since": "3.3a",
+      "since": "3.6",
       "handling": "refuse",
       "error": "LibTmux::X::Unsupported",
       "apis": [
