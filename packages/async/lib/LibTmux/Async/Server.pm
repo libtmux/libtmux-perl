@@ -433,9 +433,13 @@ See L<LibTmux::Server/start_program> for arguments, returned value, and completi
 Cancelling the Future while the program is starting can leave the pane that was
 being prepared, because the handle that names it has not been returned.
 
+versionadded: 0.004
+
 =head2 poll_program
 
 See L<LibTmux::Server/poll_program> for arguments, returned value, and completion.
+
+versionadded: 0.004
 
 =head2 wait_program
 
@@ -444,17 +448,25 @@ The wait polls on loop timers, so other Futures on the loop keep running and
 other operations can start while it is pending. Cancelling the Future stops
 the wait and leaves the program running.
 
+versionadded: 0.004
+
 =head2 capture_program
 
 See L<LibTmux::Server/capture_program> for arguments, returned value, and completion.
+
+versionadded: 0.004
 
 =head2 terminate_program
 
 See L<LibTmux::Server/terminate_program> for arguments, returned value, and completion.
 
+versionadded: 0.004
+
 =head2 close_program
 
 See L<LibTmux::Server/close_program> for arguments, returned value, and completion.
+
+versionadded: 0.004
 
 =head2 run_program
 
@@ -463,5 +475,7 @@ Cancelling the Future after the program started requests removal of its pane
 and does not wait for it; cancelling earlier is as L</start_program> describes.
 L</close> rejects that request, so let a run finish or cancel it before closing
 the facade.
+
+versionadded: 0.004
 
 =cut

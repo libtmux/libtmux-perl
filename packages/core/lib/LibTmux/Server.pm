@@ -1897,6 +1897,8 @@ failure after the pane exists removes it and rethrows.
 
     my $program = $server->start_program(command => ['make', 'test']);
 
+versionadded: 0.004
+
 =head2 poll_program
 
 C<poll_program(program =E<gt> Program)>.
@@ -1913,6 +1915,8 @@ restarted daemon throws L<LibTmux::X/StaleReference>.
 
     my $exit = $server->poll_program(program => $program);
 
+versionadded: 0.004
+
 =head2 wait_program
 
 C<wait_program(program =E<gt> Program, timeout =E<gt> seconds?)>.
@@ -1924,6 +1928,8 @@ program running, so wait again, call L</terminate_program>, or call
 L</close_program>.
 
     my $exit = $server->wait_program(program => $program, timeout => 60);
+
+versionadded: 0.004
 
 =head2 capture_program
 
@@ -1942,6 +1948,8 @@ L</close_program>.
 
     my $screen = $server->capture_program(program => $program, lines => 50);
 
+versionadded: 0.004
+
 =head2 terminate_program
 
 C<terminate_program(program =E<gt> Program, signal =E<gt> name?)>.
@@ -1954,6 +1962,8 @@ program ended. An unknown signal name throws L<LibTmux::X/InvalidArgument>.
 
     $server->terminate_program(program => $program, signal => 'INT');
 
+versionadded: 0.004
+
 =head2 close_program
 
 C<close_program(program =E<gt> Program)>.
@@ -1964,6 +1974,8 @@ is touched. Closing twice is safe: a pane that is already gone, with or
 without the daemon generation that held it, returns C<undef>.
 
     $server->close_program(program => $program);
+
+versionadded: 0.004
 
 =head2 run_program
 
@@ -1979,6 +1991,8 @@ after the pane is removed, so a program that outlives its timeout is ended.
 
     my $result = $server->run_program(command => ['sh', '-c', 'exit 7']);
     say $result->{exit_code};
+
+versionadded: 0.004
 
 =head2 kill_pane
 

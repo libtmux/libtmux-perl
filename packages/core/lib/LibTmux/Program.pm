@@ -75,6 +75,8 @@ L<LibTmux::Server/wait_program>, L<LibTmux::Server/capture_program>,
 L<LibTmux::Server/terminate_program> and L<LibTmux::Server/close_program>, or to
 the same methods on L<LibTmux::Async::Server>.
 
+versionadded: 0.004
+
 =head1 METHODS
 
 =head2 pane_id
