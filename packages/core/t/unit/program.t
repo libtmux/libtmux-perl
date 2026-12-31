@@ -1,6 +1,19 @@
 use v5.44;
 use Test2::V1;
 use Scalar::Util qw(blessed);
+use Errno        qw(EPERM ESRCH);
+
+# Every signal the library sends is recorded, and only one to this process is
+# delivered, so a guard that fails here cannot signal anything else.
+my (@kills, $kill_fails);
+
+BEGIN {
+    *CORE::GLOBAL::kill = sub ($signal, @pids) {
+        push @kills, [$signal, @pids];
+        if ($kill_fails) { $! = $kill_fails; return 0 }
+        return CORE::kill($signal, grep { $_ == $$ } @pids);
+    };
+}
 use LibTmux::Server;
 use LibTmux::Program;
 use LibTmux::Schema;
@@ -147,7 +160,9 @@ failure(
 
 # A fake daemon of one release answers each program read about the handle.
 # The pane's PID is this process, so a delivered signal is counted here.
-sub handled ($name, $daemon, $pane_dead = '0', $status = '') {
+sub handled ($name, $daemon, %pane) {
+    my ($pane_dead, $status) = ($pane{dead} // '0', $pane{status} // '');
+    @kills = ();
     my $delivered = 0;
     local $SIG{CONT} = sub { $delivered++ };
     my (@sent, $value, $error);
@@ -160,7 +175,7 @@ sub handled ($name, $daemon, $pane_dead = '0', $status = '') {
             my $binary = $argv[-1] eq '-V';
             my $fields = () = $argv[-1] =~ /#\{/g;
             my @row    = ('/owned', 123, 456, $daemon, '%0');
-            push @row, ($pane_dead, $status, '', $$);
+            push @row, ($pane_dead, $status, '', $pane{pid} // $$);
             push @sent, $argv[4] unless $binary;
             $done->(
                 bless {
@@ -189,9 +204,36 @@ sub handled ($name, $daemon, $pane_dead = '0', $status = '') {
 my $running = handled('terminate_program', '3.6');
 T2->is([$running->{value} ? 1 : 0, $running->{delivered}],
     [1, 1], 'terminate signals the PID of a running pane');
-my $ended = handled('terminate_program', '3.6', '1', '0');
+my $ended = handled('terminate_program', '3.6', dead => '1', status => '0');
 T2->is([$ended->{value} ? 1 : 0, $ended->{delivered}],
     [0, 0], 'terminate leaves the PID of a program that ended alone');
+
+# tmux reports -1 for a pane whose respawn failed at fork.
+for my $pid (-1, 0, '', '12x') {
+    my $attempt = handled('terminate_program', '3.6', pid => $pid);
+    T2->ok(
+        scalar(ref($attempt->{error}) eq 'LibTmux::X::Codec' && !@kills),
+        "terminate refuses the pane PID '$pid' and signals nothing"
+    ) or T2->diag("signalled: @{[map { \"@$_\" } @kills]}");
+}
+$kill_fails = ESRCH;
+my $gone = handled('terminate_program', '3.6');
+T2->is(
+    [$gone->{value}, $gone->{error}],
+    [false,          undef],
+    'a PID that is gone by the signal is an ended program'
+);
+$kill_fails = EPERM;
+my $denied = handled('terminate_program', '3.6');
+T2->ok(
+    scalar(
+        ref($denied->{error}) eq 'LibTmux::X::Transport'
+            && $denied->{error}->message =~
+            /\Asignal CONT to process $$ failed: /
+    ),
+    'a signal that cannot be delivered is an error, not an ended program'
+) or T2->diag($denied->{error} // 'no error');
+$kill_fails = 0;
 
 for my $name (qw(poll capture terminate close)) {
     my $attempt = handled("${name}_program", '3.5a');

@@ -971,7 +971,17 @@ sub _prepare ($self, $name, %args) {
 
                 # A reaped PID can belong to another process by now.
                 return false if LibTmux::Program::_exit($row);
-                return kill($signal, $row->{pane_pid}) ? true : false;
+
+                # A pane whose respawn failed at fork reports -1, which kill
+                # takes for every process this user may signal.
+                my $pid = $row->{pane_pid};
+                LibTmux::X::Codec->throw(
+                    message => 'invalid program process ID')
+                    unless $pid =~ /\A[1-9][0-9]*\z/;
+                return true if kill $signal, $pid;
+                return false if $!{ESRCH};
+                LibTmux::X::Transport->throw(
+                    message => "signal $known to process $pid failed: $!");
             }
             );
     }
@@ -1975,9 +1985,15 @@ C<terminate_program(program =E<gt> Program, signal =E<gt> name?)>.
 
 Send a signal, C<TERM> by default, to the process the L<LibTmux::Program>
 started, and return true. Return false without signalling when the program has
-already ended. The signal goes to that one process on this host, not to its
-children, and the pane stays; follow with L</wait_program> to read how the
-program ended. An unknown signal name throws L<LibTmux::X/InvalidArgument>.
+already ended, and false when its process is gone by the time the signal is
+sent. The signal goes to that one process on this host, not to its children,
+and the pane stays; follow with L</wait_program> to read how the program
+ended. An unknown signal name throws L<LibTmux::X/InvalidArgument>.
+
+The process ID is read from tmux and then signalled from Perl, in two steps. A
+pane that reports no process ID above zero throws L<LibTmux::X/Codec> and
+nothing is signalled. A signal the system refuses to deliver, as for a process
+that now runs as another user, throws L<LibTmux::X/Transport>.
 
     $server->terminate_program(program => $program, signal => 'INT');
 
