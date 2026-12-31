@@ -1,0 +1,127 @@
+use v5.44;
+use Test2::V1;
+use Scalar::Util qw(blessed);
+use IO::Async::Loop::Ppoll;
+use LibTmux::Async::Server;
+use LibTmuxFixture;
+LibTmuxFixture->run(
+    sub ($sync, $root) {
+        my $keep = $sync->new_session(
+            name    => 'keep',
+            command => ['/bin/sleep', '120']
+        );
+        my $loop  = IO::Async::Loop::Ppoll->new;
+        my $async = LibTmux::Async::Server->new(
+            loop           => $loop,
+            socket_path    => "$root/s",
+            config_file    => '/dev/null',
+            executable     => $ENV{LIBTMUX_TEST_TMUX} // 'tmux',
+            timeout        => 0.8,
+            max_concurrent => 2
+        );
+        my $panes = sub {
+            [sort map { $_->id } $sync->snapshot->panes->@*]
+        };
+        my $before = $panes->();
+        my $settle = sub ($done) {
+            for (1 .. 200) {
+                last if $done->();
+                $loop->await($loop->delay_future(after => 0.02));
+            }
+        };
+
+        my $run = $async->run_program(
+            command => ['/bin/sh', '-c', 'echo last words; exit 7'],
+            timeout => 10
+        );
+        $loop->await($run);
+        T2->is(
+            $run->get,
+            {
+                exit_code   => 7,
+                signal      => undef,
+                signal_name => undef,
+                output      => "last words\n",
+                truncated   => false
+            },
+            'an async run yields the exit code and the final output'
+        );
+
+        # The program ends only when input arrives, so the wait is pending
+        # while another operation runs on the same loop.
+        my $started = $async->start_program(
+            command => ['/bin/sh', '-c', 'read line; echo "got $line"; exit 3']
+        );
+        $loop->await($started);
+        my $program = $started->get;
+        my $wait    = $async->wait_program(program => $program, timeout => 10);
+        my $input   = $async->send_text(
+            pane  => $program->pane_id,
+            text  => 'hello',
+            enter => true
+        );
+        $loop->await($input);
+        $loop->await($wait);
+        T2->is($wait->get->{exit_code},
+            3, 'input sent during a pending wait lets the program end');
+        my $screen = $async->capture_program(program => $program);
+        $loop->await($screen);
+        T2->like(
+            $screen->get->{output},
+            qr/^got hello\n\z/m,
+            'async capture reads what the program printed'
+        );
+        $loop->await($async->close_program(program => $program));
+
+        my $slow = $async->run_program(
+            command => ['/bin/sleep', '120'],
+            timeout => 0.2
+        );
+        $loop->await($slow);
+        my ($late) = $slow->failure;
+        T2->ok(
+            blessed($late) && $late->isa('LibTmux::X::Timeout'),
+            'an async run past its timeout fails with Timeout'
+        );
+        T2->is($panes->(), $before,
+            'async runs remove their panes, after a timeout too');
+
+        my $sleeper = $async->start_program(
+            command => ['/bin/sleep', '120'],
+            session => $keep
+        );
+        $loop->await($sleeper);
+        my $ended = $async->wait_program(program => $sleeper->get);
+        $loop->await($async->terminate_program(program => $sleeper->get));
+        $loop->await($ended);
+        T2->is(
+            [$ended->get->@{qw(exit_code signal signal_name)}],
+            [undef, 15, 'TERM'],
+            'an async wait reports the signal that ended the program'
+        );
+        $loop->await($async->close_program(program => $sleeper->get));
+
+        my $cancelled = $async->run_program(
+            command => [
+                '/bin/sh',                    '-c',
+                'touch "$1"; exec sleep 120', 'sh',
+                "$root/started"
+            ]
+        );
+        $settle->(sub { -e "$root/started" });
+
+        # A later round trip on the loop follows the start's completion.
+        $loop->await($async->snapshot);
+        $cancelled->cancel;
+        $settle->(sub { $panes->()->@* == $before->@* });
+        T2->is($panes->(), $before,
+            'cancelling a started run removes its pane');
+
+        my $closed = $async->close;
+        $loop->await($closed);
+        T2->ok($closed->is_done, 'facade close proves owned job cleanup');
+        T2->is([map { $_->name } $sync->snapshot->sessions->@*],
+            ['keep'], 'the session that existed before the runs survives');
+    }
+);
+T2->done_testing;

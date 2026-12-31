@@ -2,6 +2,7 @@ Revision history for LibTmux-Async
 
 Unreleased
     - Inherit default server selection (LIBTMUX_SOCKET_PATH, LIBTMUX_SOCKET, and TMUX) in LibTmux::Async::Server->new through LibTmux::Server->new.
+    - Add start_program, run_program, poll_program, wait_program, capture_program, terminate_program and close_program to LibTmux::Async::Server. The waits poll on loop timers, so other Futures keep running.
 
 0.003  2026-11-13
     - Link CPAN installation, native POD and the shared async API reference.

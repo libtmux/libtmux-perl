@@ -4,6 +4,7 @@ use LibTmux::Async;
 use LibTmux::Server;
 use LibTmux::Async::Transport;
 use LibTmux::Async::X;
+use Future::Utils qw(repeat);
 
 sub new ($class, %args) {
     my %async;
@@ -101,6 +102,117 @@ sub unset_environment ($self, %args) {
 sub set_buffer    ($self, %args) { $self->_submit('set_buffer',    %args) }
 sub show_buffer   ($self, %args) { $self->_submit('show_buffer',   %args) }
 sub delete_buffer ($self, %args) { $self->_submit('delete_buffer', %args) }
+
+sub start_program ($self, %args) {
+    $self->_submit('start_program', %args);
+}
+
+sub poll_program ($self, %args) {
+    $self->_submit('poll_program', %args);
+}
+
+sub capture_program ($self, %args) {
+    $self->_submit('capture_program', %args);
+}
+
+sub terminate_program ($self, %args) {
+    $self->_submit('terminate_program', %args);
+}
+
+sub close_program ($self, %args) {
+    $self->_submit('close_program', %args);
+}
+
+# Composite Futures join the operations close cancels.
+sub _composite ($self, $name, $args, $build) {
+    try { $self->{core}->_validate_options($name, $args) }
+    catch ($error) { return $self->{loop}->new_future->fail($error) }
+    my $future = $build->();
+    my $id     = ++$self->{next_id};
+    $self->{operations}{$id} = $future;
+    $future->on_ready(sub { delete $self->{operations}{$id} });
+    return $future;
+}
+
+sub wait_program ($self, %args) {
+    return $self->_composite(
+        'wait_program',
+        \%args,
+        sub {
+            my $loop  = $self->{loop};
+            my $pause = 0;
+            my $exit  = repeat {
+                my $rest =
+                      $pause
+                    ? $loop->delay_future(after => $pause)
+                    : $loop->new_future->done;
+                $pause = $pause < 0.1 ? ($pause || 0.005) * 2 : 0.2;
+                $rest->then(
+                    sub {
+                        $self->_submit('poll_program',
+                            program => $args{program});
+                    }
+                );
+            }
+            until => sub ($poll) { $poll->is_failed || defined $poll->get };
+            return $exit unless exists $args{timeout};
+            my $late = $loop->delay_future(after => $args{timeout})->then(
+                sub {
+                    Future->fail(
+                        LibTmux::X::Timeout->new(
+                            message =>
+                                'program still runs after the wait timeout'
+                        )
+                    );
+                }
+            );
+            return Future->wait_any($exit, $late);
+        }
+    );
+}
+
+sub run_program ($self, %args) {
+    return $self->_composite(
+        'run_program',
+        {%args},
+        sub {
+            my %wait =
+                map { $_ => delete $args{$_} }
+                grep { exists $args{$_} } 'timeout';
+            my %screen = map { $_ => delete $args{$_} }
+                grep { exists $args{$_} } qw(lines max_bytes);
+            my $program;
+            my $close = sub { $self->close_program(program => $program) };
+            my $run   = $self->start_program(%args)->then(
+                sub ($started) {
+                    $program = $started;
+                    $self->wait_program(program => $program, %wait);
+                }
+            )->then(
+                sub ($exit) {
+                    $self->capture_program(program => $program, %screen)
+                        ->then(
+                        sub ($screen) { Future->done({%$exit, %$screen}) });
+                }
+            )->followed_by(
+                sub ($work) {
+                    return $work unless $program;
+
+                    # The first failure is the one reported.
+                    $close->()->followed_by(
+                        sub ($closed) {
+                            $work->is_failed || $closed->is_done
+                                ? $work
+                                : $closed;
+                        }
+                    );
+                }
+            );
+            $run->on_cancel(sub { $close->() if $program });
+            return $run;
+        }
+    );
+}
 
 =head1 NAME
 
@@ -314,5 +426,42 @@ See L<LibTmux::Server/delete_buffer> for arguments, returned value, and completi
 =head2 batch
 
 See L<LibTmux::Server/batch> for arguments, returned value, and completion.
+
+=head2 start_program
+
+See L<LibTmux::Server/start_program> for arguments, returned value, and completion.
+Cancelling the Future while the program is starting can leave the pane that was
+being prepared, because the handle that names it has not been returned.
+
+=head2 poll_program
+
+See L<LibTmux::Server/poll_program> for arguments, returned value, and completion.
+
+=head2 wait_program
+
+See L<LibTmux::Server/wait_program> for arguments, returned value, and completion.
+The wait polls on loop timers, so other Futures on the loop keep running and
+other operations can start while it is pending. Cancelling the Future stops
+the wait and leaves the program running.
+
+=head2 capture_program
+
+See L<LibTmux::Server/capture_program> for arguments, returned value, and completion.
+
+=head2 terminate_program
+
+See L<LibTmux::Server/terminate_program> for arguments, returned value, and completion.
+
+=head2 close_program
+
+See L<LibTmux::Server/close_program> for arguments, returned value, and completion.
+
+=head2 run_program
+
+See L<LibTmux::Server/run_program> for arguments, returned value, and completion.
+Cancelling the Future after the program started requests removal of its pane
+and does not wait for it; cancelling earlier is as L</start_program> describes.
+L</close> rejects that request, so let a run finish or cancel it before closing
+the facade.
 
 =cut
