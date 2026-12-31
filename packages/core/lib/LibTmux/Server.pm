@@ -2022,10 +2022,18 @@ versionadded: 0.004
 
 C<close_program(program =E<gt> Program)>.
 
-Remove the pane L</start_program> created, which ends a program that still
-runs. A window or session that held only that pane goes with it; nothing else
-is touched. Closing twice is safe: a pane that is already gone, with or
-without the daemon generation that held it, returns C<undef>.
+Remove the pane L</start_program> created. A window or session that held only
+that pane goes with it; nothing else is touched. Closing twice is safe: a pane
+that is already gone, with or without the daemon generation that held it,
+returns C<undef>.
+
+Removing the pane does not end every program. tmux sends no signal: it closes
+the pane's terminal
+(L<window.c|https://github.com/tmux/tmux/blob/3.6/window.c#L982-L989>), and
+the system then sends C<HUP> to the program. A program that ignores C<HUP>
+keeps running without a terminal, and nothing here reports it. To be sure a
+program is gone, call L</terminate_program> with C<signal =E<gt> 'KILL'> and
+then L</wait_program> before closing.
 
     $server->close_program(program => $program);
 
@@ -2041,7 +2049,8 @@ L</close_program> does. Return one hash reference with C<exit_code>,
 C<signal>, C<signal_name>, C<output> and C<truncated>.
 
 A failure, including L<LibTmux::X/Timeout> when C<timeout> passes, is rethrown
-after the pane is removed, so a program that outlives its timeout is ended.
+after the pane is removed. That ends a program that outlives its timeout only
+as L</close_program> describes: one that ignores C<HUP> keeps running.
 
 C<output> can lack the end of the output of a program that exits right after
 writing, on every tmux release that runs a program and more often before 3.7,

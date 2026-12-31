@@ -235,6 +235,26 @@ LibTmuxFixture->run(
         $server->close_program(program => $sleeper);
         T2->is($panes->(), $before,
             'a program window in an existing session is removed alone');
+
+        # tmux closes the terminal and signals nothing, so a program that
+        # ignores HUP outlives its pane until it is killed.
+        my $deaf = $server->start_program(
+            command => [
+                '/bin/sh', '-c', 'trap "" HUP; echo $$ >"$1"; exec sleep 120',
+                'sh',      "$root/deaf"
+            ]
+        );
+        for (1 .. 200) {
+            last if -s "$root/deaf";
+            select undef, undef, undef, 0.02;
+        }
+        open my $deaf_pid, '<', "$root/deaf" or die "open $root/deaf: $!";
+        chomp(my $pid = readline $deaf_pid);
+        $server->close_program(program => $deaf);
+        select undef, undef, undef, 0.3;
+        T2->ok(scalar(kill 0, $pid),
+            'removing the pane leaves a program that ignores HUP running');
+        kill 'KILL', $pid;
     }
 );
 T2->done_testing;
