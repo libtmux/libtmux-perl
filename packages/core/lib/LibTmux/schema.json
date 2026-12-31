@@ -6,21 +6,26 @@
       "id": "program-argv",
       "name": "Literal program arguments",
       "summary": "Start a program from an executable and literal arguments that no shell reads.",
-      "since": "3.6",
+      "since": "3.3a",
       "handling": "refuse",
       "error": "LibTmux::X::Unsupported",
       "apis": [
-        "LibTmux::Server::start_program",
-        "LibTmux::Server::run_program",
-        "LibTmux::Async::Server::start_program",
-        "LibTmux::Async::Server::run_program"
+        "LibTmux::Server::new_session",
+        "LibTmux::Server::new_window",
+        "LibTmux::Server::split_pane",
+        "LibTmux::Async::Server::new_session",
+        "LibTmux::Async::Server::new_window",
+        "LibTmux::Async::Server::split_pane"
       ],
       "commands": [
         {
-          "command": "respawn-pane",
-          "flags": [
-            "-k"
-          ]
+          "command": "new-session"
+        },
+        {
+          "command": "new-window"
+        },
+        {
+          "command": "split-window"
         }
       ]
     },

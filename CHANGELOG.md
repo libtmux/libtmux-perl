@@ -30,8 +30,9 @@ upgrading.
   often before tmux 3.7; the exit code and signal are exact.
 - [`capabilities.json`](capabilities.json) records the tmux release each
   optional feature needs. It is generated from the registry the library
-  refuses with, and lists the `program-argv` and `program-owned` entries,
-  both from tmux 3.6.
+  refuses with. `program-argv` names `new_session`, `new_window` and
+  `split_pane`, whose `command` arrays no shell reads, from tmux 3.3a.
+  `program-owned` names the program methods, from tmux 3.6.
 
 ## 0.003 - 2026-11-13
 

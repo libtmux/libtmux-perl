@@ -595,13 +595,12 @@ sub _start_program_op ($self, %args) {
         LibTmux::X::Cancelled->throw(message => 'program start was cancelled')
             if $gone->();
     };
-    my @gates   = qw(program_owned program_argv);
     my @fields  = qw(socket_path pid start_time session_id window_id pane_id);
     my @create  = ('-d', '-P', '-F', LibTmux::Codec->format(@fields));
     my $session = exists $args{session}
         ? $self->_target_op('session', $args{session})->then(
         sub ($target) {
-            $self->_supported($target->[1]{version}, @gates);
+            $self->_supported($target->[1]{version}, 'program_owned');
             return ['new-window', @create, '-t', $target->[0] . ':'];
         }
         )
@@ -616,7 +615,7 @@ sub _start_program_op ($self, %args) {
         }
         )->then(
         sub ($version) {
-            $self->_supported($version, @gates);
+            $self->_supported($version, 'program_owned');
             my @argv = ('new-session', @create);
             push @argv, ('-x', $args{width})  if exists $args{width};
             push @argv, ('-y', $args{height}) if exists $args{height};
@@ -1938,8 +1937,8 @@ shell reports it, so L</wait_program> returns C<exit_code> 127 and
 L</capture_program> shows why. A program that itself exits with 127 reads the
 same.
 
-The connected daemon must provide the C<program-owned> and C<program-argv>
-capabilities, which start at tmux 3.6. An older daemon throws
+The connected daemon must provide the C<program-owned> capability, which
+starts at tmux 3.6. An older daemon throws
 L<LibTmux::X/Unsupported> before any session, window or pane is created, and
 so does an older executable when no daemon runs yet. A failure after the pane
 exists removes it and rethrows.
