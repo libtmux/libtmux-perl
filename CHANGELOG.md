@@ -25,15 +25,14 @@ upgrading.
   argument array in a pane the library creates, with `start_program`,
   `run_program`, `poll_program`, `wait_program`, `capture_program`,
   `terminate_program` and `close_program`, and read its exit code or signal.
-  These methods need tmux 3.6 or newer and throw `LibTmux::X::Unsupported` on
-  an older daemon. The captured output can miss what a program wrote just
-  before it exited, more often before tmux 3.7; the exit code and signal are
-  exact.
+  These methods need tmux 3.7 or newer and throw `LibTmux::X::Unsupported` on
+  an older daemon. The captured output can, rarely, miss what a program wrote
+  just before it exited; the exit code and signal are exact.
 - [`capabilities.json`](capabilities.json) records the tmux release each
   optional feature needs. It is generated from the registry the library
   refuses with. `program-argv` names `new_session`, `new_window` and
   `split_pane`, whose `command` arrays no shell reads, from tmux 3.3a.
-  `program-owned` names the program methods, from tmux 3.6.
+  `program-owned` names the program methods, from tmux 3.7.
 
 ## 0.003 - 2026-11-13
 

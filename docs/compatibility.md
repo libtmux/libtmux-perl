@@ -8,7 +8,7 @@ What is supported:
 - **Perl 5.44 or newer.**
 - **tmux 3.3a or newer**, including every release after it. Plain tmux 3.3 is
   below the floor.
-- **tmux 3.6 or newer to run a program.** `start_program`, `run_program` and
+- **tmux 3.7 or newer to run a program.** `start_program`, `run_program` and
   the other `*_program` methods throw `LibTmux::X::Unsupported` on an older
   daemon and change nothing. [capabilities.json](../capabilities.json) records
   the release.

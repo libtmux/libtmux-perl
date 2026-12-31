@@ -45,7 +45,7 @@ It needs:
 
 - **Perl 5.44 or newer.**
 - **tmux 3.3a or newer.** `run_program` and the other program methods need
-  tmux 3.6 or newer.
+  tmux 3.7 or newer.
 - **Linux on x86-64, including WSL.**
 - **Future, IO::Async and IO::Ppoll.** IO::Ppoll needs a C compiler.
 

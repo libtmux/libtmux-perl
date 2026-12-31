@@ -67,7 +67,7 @@ LibTmux::Program - One terminal program in a pane the library created
 
 =head1 DESCRIPTION
 
-L<LibTmux::Server/start_program> returns this handle, on tmux 3.6 or newer. It
+L<LibTmux::Server/start_program> returns this handle, on tmux 3.7 or newer. It
 names the pane that holds the program, and the window, session and daemon
 generation the pane belongs to. The handle is plain captured data: reading it
 performs no I/O, it never changes, and dropping it leaves the pane in place.

@@ -1504,7 +1504,7 @@ B<Running a program.> Start a program from an argument array in a pane this
 library creates, wait for it to exit, and read its exit code or signal and the
 end of its output. The program keeps its pane after it exits, so a program that
 exits at once is still read. Closing removes that pane and nothing else. These
-methods need tmux 3.6 or newer: on an older daemon each one throws
+methods need tmux 3.7 or newer: on an older daemon each one throws
 L<LibTmux::X/Unsupported> and changes nothing.
 
 =over 4
@@ -1944,7 +1944,7 @@ L</capture_program> shows why. A program that itself exits with 127 reads the
 same.
 
 The connected daemon must provide the C<program-owned> capability, which
-starts at tmux 3.6. An older daemon throws
+starts at tmux 3.7. An older daemon throws
 L<LibTmux::X/Unsupported> before any session, window or pane is created, and
 so does an older executable when no daemon runs yet. A failure after the pane
 exists removes it and rethrows.
@@ -1966,7 +1966,7 @@ A program that closed its terminal and still runs has not ended.
 
 Performs one read. A removed pane throws L<LibTmux::X/NoSuchTarget> and a
 restarted daemon throws L<LibTmux::X/StaleReference>. A daemon older than tmux
-3.6 throws L<LibTmux::X/Unsupported>, here and in every method that takes a
+3.7 throws L<LibTmux::X/Unsupported>, here and in every method that takes a
 L<LibTmux::Program>, and the pane is left as it was.
 
     my $exit = $server->poll_program(program => $program);
@@ -2004,17 +2004,15 @@ The read works while the program runs and after it exits, until
 L</close_program>.
 
 The end of a program's output can be missing when the program exits right
-after writing. This holds on every tmux release that runs a program, and is
-more likely before 3.7. tmux closes the pane's terminal when it collects
-the program (L<server-fn.c|https://github.com/tmux/tmux/blob/3.6/server-fn.c#L320-L329>).
-Before 3.7 it first waits for output still pending in that terminal only when
-the pane has a pipe open
-(L<window.c|https://github.com/tmux/tmux/blob/3.6b/window.c#L370-L384>). From
-3.7 it waits for every pane
-(L<window.c|https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384>,
-L<CHANGES|https://github.com/tmux/tmux/blob/3.7/CHANGES?plain=1#L50>), which
-makes the loss rarer and does not end it. The exit code and signal that
-L</wait_program> reports are exact on every release.
+after writing. It is rare, and no tmux release that runs a program rules it
+out. tmux closes the pane's terminal when it collects the program
+(L<server-fn.c|https://github.com/tmux/tmux/blob/3.7/server-fn.c#L325-L334>),
+after it has looked for output still pending there
+(L<window.c|https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384>). tmux
+3.7 is the first release that looks on every pane
+(L<CHANGES|https://github.com/tmux/tmux/blob/3.7/CHANGES?plain=1#L50>), which
+is why these methods need it. The exit code and signal that L</wait_program>
+reports are exact.
 
     my $screen = $server->capture_program(program => $program, lines => 50);
 
@@ -2051,7 +2049,7 @@ returns C<undef>.
 
 Removing the pane does not end every program. tmux sends no signal: it closes
 the pane's terminal
-(L<window.c|https://github.com/tmux/tmux/blob/3.6/window.c#L982-L989>), and
+(L<window.c|https://github.com/tmux/tmux/blob/3.7/window.c#L1096-L1103>), and
 the system then sends C<HUP> to the program. A program that ignores C<HUP>
 keeps running without a terminal, and nothing here reports it. To be sure a
 program is gone, call L</terminate_program> with C<signal =E<gt> 'KILL'> and
@@ -2074,10 +2072,9 @@ A failure, including L<LibTmux::X/Timeout> when C<timeout> passes, is rethrown
 after the pane is removed. That ends a program that outlives its timeout only
 as L</close_program> describes: one that ignores C<HUP> keeps running.
 
-C<output> can lack the end of the output of a program that exits right after
-writing, on every tmux release that runs a program and more often before 3.7,
-as L</capture_program> explains. C<exit_code>, C<signal> and C<signal_name>
-are exact on every one of them.
+C<output> can, rarely, lack the end of the output of a program that exits
+right after writing, as L</capture_program> explains. C<exit_code>, C<signal>
+and C<signal_name> are exact.
 
     my $result = $server->run_program(command => ['sh', '-c', 'exit 7']);
     say $result->{exit_code};
