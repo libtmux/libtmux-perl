@@ -141,9 +141,12 @@ my $supported = start('3.8', '3.7');
 T2->ok($supported->{value} isa LibTmux::Program,
     'a daemon at the first release that runs programs starts one');
 my @started = (
-    '-V',           'display-message', 'new-session', 'display-message',
-    'if-shell',     'set-option',      'set-option',  'clear-history',
-    'respawn-pane', 'display-message'
+    '-V',              'display-message',
+    'if-shell',        'new-session',
+    'display-message', 'if-shell',
+    'set-option',      'set-option',
+    'clear-history',   'respawn-pane',
+    'display-message'
 );
 T2->is(
     $supported->{sent},
@@ -157,12 +160,7 @@ T2->is(
 );
 T2->is(
     start('3.8', '3.7', refusals => 1)->{sent},
-    [
-        @started,
-        ('display-message') x 2,
-        @started[3 .. 9],
-        ('display-message') x 2
-    ],
+    [@started[0 .. 3], @started[1 .. 10], ('display-message') x 2],
     'a refused call is sent again after another read'
 );
 my $never = start('3.8', '3.7', refusals => 99);

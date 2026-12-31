@@ -250,6 +250,33 @@ sub user_hooks ($server, $keep) {
     $server->cmd('kill-pane', '-t', (split ' ', $left[0])[0]);
 }
 
+# An older daemon answers from the call that creates the pane on.
+sub older_daemon ($server, $version) {
+    my $before = holders($server);
+    my $created;
+    failure(
+        sub {
+            answered(
+                sub ($argv, $send) {
+                    my $result = $send->();
+                    $created ||= sends($argv, 'new-session');
+                    return $result unless $created;
+                    my $stdout = $result->stdout;
+                    $stdout =~ s/\t\Q$version\E(?=\t)/\t3.6b/;
+                    return bless {%$result, stdout => $stdout}, ref $result;
+                },
+                sub {
+                    $server->start_program(command => ['/bin/sleep', '120']);
+                }
+            );
+        },
+        'Unsupported',
+        'a start reads the release again before it runs the program'
+    );
+    T2->is(holders($server), $before,
+        'and removes the pane it created on an older daemon');
+}
+
 # Another daemon takes the socket just before a command is sent. Its panes
 # have the same IDs.
 sub other_daemon ($server, $root, $command, $code) {
@@ -494,6 +521,41 @@ sub cancelled_late ($server) {
     );
     T2->ok($ran, 'tmux had run the program');
     T2->is(holders($server), $before, 'and the pane is removed');
+
+    # Somebody else respawns the pane before the start sees the cancel.
+    $gone = false;
+    my @other;
+    outcome(
+        sub {
+            answered(
+                sub ($argv, $send) {
+                    my $result = $send->();
+                    return $result unless sends($argv, 'respawn-pane');
+                    ($other[0]) =
+                        holders($server) =~ /^(%[0-9]+) .*sleep 119$/m;
+                    $server->cmd('respawn-pane', '-k', '-t', $other[0],
+                        'exec sleep 118');
+                    $gone = true;
+                    return $result;
+                },
+                sub {
+                    $server->_run(
+                        $server->_operation(
+                            'start_program',
+                            {command => ['/bin/sleep', '119']},
+                            -gone => sub { $gone }
+                        )
+                    );
+                }
+            );
+        }
+    );
+    T2->like(
+        holders($server),
+        qr/^\Q$other[0]\E [0-9]+ .*sleep 118/m,
+        'a cancelled start leaves a pane somebody else respawned'
+    );
+    outcome(sub { $server->cmd('kill-pane', '-t', $other[0]) });
 }
 LibTmuxFixture->run(
     sub ($server, $root) {
@@ -795,6 +857,7 @@ LibTmuxFixture->run(
         respawned($server, $root, $version);
         cancelled_late($server);
         user_hooks($server, $keep);
+        older_daemon($server, $version);
         other_daemons();
     }
 );

@@ -638,15 +638,15 @@ sub _program_op ($self, $program, @tokens) {
             LibTmux::X::NoSuchTarget->throw(
                 message => 'program pane no longer exists')
                 unless $row->{pane_id} eq $program->pane_id;
-            my $id = $program->{process}{id};
-            $row->{respawned} =
-                defined($id)
-                && length($row->{pane_pid})
-                ? $row->{pane_pid} ne $id
-                : length $row->{'@libtmux_respawned'};
+            $row->{respawned} = _respawned($row, $program->{process}{id} // '');
             return $row;
         }
     );
+}
+
+sub _respawned ($row, $id) {
+    return $row->{pane_pid} ne $id if length $row->{pane_pid};
+    return length $row->{'@libtmux_respawned'};
 }
 
 sub _own_row ($row) {
@@ -667,8 +667,10 @@ sub _guard ($target, $row, @fields) {
     my $seen = join '/', map { "#{$_}" } @fields;
     my $held = join '/', $row->@{@fields};
     return [
-        'if-shell', '-F', '-t', $target, "#{?#{==:$seen,$held},#{pid},}",
-        '',         $REFUSAL
+        'if-shell', '-F',
+        (defined $target ? ('-t', $target) : ()),
+        "#{?#{==:$seen,$held},#{pid},}",
+        '', $REFUSAL
     ];
 }
 
@@ -758,10 +760,12 @@ sub _place_op ($self, $args, $stop) {
     my @fields = (@PLACED, 'pid');
     my @create = ('-d', '-P', '-F', LibTmux::Codec->format(@fields));
     my @wait   = ('--', '/bin/sh', '-c', 'read -r line', $mark);
-    my $create = exists $args->{session}
-        ? $self->_guarded_op(
+    my @size =
+        map { exists $args->{$_->[1]} ? ($_->[0], $args->{$_->[1]}) : () }
+        (['-x', 'width'], ['-y', 'height']);
+    my $create = $self->_guarded_op(
         sub {
-            $self->_target_op('session', $args->{session})->then(
+            return $self->_target_op('session', $args->{session})->then(
                 sub ($target) {
                     my ($id, $identity) = @$target;
                     $self->_supported($identity->{version}, 'program_owned');
@@ -771,27 +775,38 @@ sub _place_op ($self, $args, $stop) {
                         ['new-window', @create, '-t', "$id:", @wait]
                     );
                 }
+            ) if exists $args->{session};
+            return $self->_identity_op->catch(
+                sub ($error) {
+                    die $error
+                        unless blessed($error)
+                        && $error->isa('LibTmux::X::NoServer');
+                    return undef;
+                }
+            )->then(
+                sub ($identity) {
+
+                    # Where no daemon answers the checked executable will
+                    # become it.
+                    $self->_supported(
+                          $identity
+                        ? $identity->{version}
+                        : $self->{binary_version},
+                        'program_owned'
+                    );
+                    $stop->();
+                    return $self->_chain_op(
+                        (
+                            $identity
+                            ? _guard(undef, $identity, qw(pid start_time))
+                            : ()
+                        ),
+                        ['new-session', @create, @size, @wait]
+                    );
+                }
             );
         }
-        )
-        : $self->_identity_op->then(sub ($identity) { $identity->{version} })
-        ->catch(
-        sub ($error) {
-            die $error
-                unless blessed($error) && $error->isa('LibTmux::X::NoServer');
-
-            # No daemon answers, so the checked executable will become it.
-            return $self->{binary_version};
-        }
-        )->then(
-        sub ($version) {
-            $self->_supported($version, 'program_owned');
-            push @create, ('-x', $args->{width})  if exists $args->{width};
-            push @create, ('-y', $args->{height}) if exists $args->{height};
-            $stop->();
-            return $self->_cmd_op(['new-session', @create, @wait]);
-        }
-        );
+    );
     return $self->_reply_op($create)->then(
         sub ($reply) {
             my $row = _first_whole($reply->{text}, @fields);
@@ -825,18 +840,31 @@ sub _placed_program ($row, $process) {
     );
 }
 
-# Remove the pane a failed start created and report why the start failed.
-sub _undo_op ($self, $row, $error) {
+# Remove the pane a failed start created, on any release, and report why the
+# start failed. The ID is that of the program, once tmux has named it.
+sub _undo_op ($self, $placed, $error, $id = undef) {
     my $fail = sub { die $error };
 
     # Another daemon answers now, or somebody else respawned the pane.
     $fail->() if blessed($error) && $error->isa('LibTmux::X::StaleReference');
-
-    # Whether the placeholder or the program runs by now is not known.
-    return $self->_held_op(_placed_program($row, {}),
-        sub { ['kill-pane', '-t', $row->{pane_id}] })
-        ->then($fail)
-        ->catch($fail);
+    my $pane = $placed->{pane_id};
+    my @held = qw(start_time pane_pid @libtmux_respawned pid);
+    return $self->_guarded_op(
+        sub {
+            $self->_record_op($pane, \@held)->then(
+                sub ($row) {
+                    $fail->()
+                        if (grep { $row->{$_} ne $placed->{$_} }
+                        qw(pid start_time))
+                        || defined($id) && _respawned($row, $id);
+                    $self->_chain_op(
+                        _guard($pane, $row, @held),
+                        ['kill-pane', '-t', $pane]
+                    );
+                }
+            );
+        }
+    )->then($fail)->catch($fail);
 }
 
 sub _start_program_op ($self, %args) {
@@ -895,6 +923,7 @@ sub _start_program_op ($self, %args) {
             my $waits =
                 LibTmux::Program::_recorded($placed->@{qw(pane_pid pid)});
             my $holder = _placed_program($placed, $waits);
+            my $id;
             return $self->_reply_op(
                 $self->_held_op($holder, sub { $stop->(); @run }))->then(
                 sub ($reply) {
@@ -905,16 +934,18 @@ sub _start_program_op ($self, %args) {
                     LibTmux::X::Codec->throw(message =>
                             'tmux gave no process ID for the program it started'
                     ) unless $row && $row->{pane_pid} =~ /\A[1-9][0-9]*\z/;
+                    $id = $row->{pane_pid};
                     $stop->();
-                    my $process = LibTmux::Program::_recorded($row->{pane_pid},
-                        $placed->{pid});
+                    my $process =
+                        LibTmux::Program::_recorded($id, $placed->{pid});
 
                     # /proc showed the placeholder, so a program it does not
                     # show has ended.
                     $process->{started} //= '' if defined $waits->{started};
                     return _placed_program($placed, $process);
                 }
-                )->catch(sub ($error) { $self->_undo_op($placed, $error) });
+                )
+                ->catch(sub ($error) { $self->_undo_op($placed, $error, $id) });
         }
     );
 }
