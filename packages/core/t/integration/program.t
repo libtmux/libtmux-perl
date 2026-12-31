@@ -407,6 +407,36 @@ sub respawned ($server, $root, $version) {
     T2->is(holders($server), $before, 'every pane of these runs is gone');
 }
 
+# The caller goes away while tmux is told to run the program.
+sub cancelled_late ($server) {
+    my $before = holders($server);
+    my ($gone, $ran);
+    failure(
+        sub {
+            answered(
+                sub ($argv, $send) {
+                    my $result = $send->();
+                    $gone = $ran = $result->success
+                        if sends($argv, 'respawn-pane');
+                    return $result;
+                },
+                sub {
+                    $server->_run(
+                        $server->_operation(
+                            'start_program',
+                            {command => ['/bin/sleep', '120']},
+                            -gone => sub { $gone }
+                        )
+                    );
+                }
+            );
+        },
+        'Cancelled',
+        'a start cancelled once the program runs reports it'
+    );
+    T2->ok($ran, 'tmux had run the program');
+    T2->is(holders($server), $before, 'and the pane is removed');
+}
 LibTmuxFixture->run(
     sub ($server, $root) {
         my $keep = $server->new_session(
@@ -705,6 +735,7 @@ LibTmuxFixture->run(
         cut_answers($server, $keep);
         recorded_process($server, $root, $version);
         respawned($server, $root, $version);
+        cancelled_late($server);
         other_daemons();
     }
 );
