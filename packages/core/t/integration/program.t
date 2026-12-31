@@ -192,6 +192,16 @@ LibTmuxFixture->run(
             {output => "row 298\nrow 299\nrow 300\n", truncated => true},
             'capture keeps the last rows and says rows were left out'
         );
+        my $every =
+            $server->capture_program(program => $long, lines => 3_000_000_000);
+        T2->is(
+            [
+                scalar(() = $every->{output} =~ /^row [0-9]+$/mg),
+                $every->{truncated}
+            ],
+            [300, false],
+            'a row count above what tmux can read still returns every row'
+        );
         T2->is(
             $server->capture_program(program => $long, max_bytes => 12),
             {output => "row 300\n", truncated => true},

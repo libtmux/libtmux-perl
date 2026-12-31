@@ -958,10 +958,14 @@ sub _prepare ($self, $name, %args) {
         my $lines = $args{lines}     // 2000;
         my $bytes = $args{max_bytes} // 1024 * 1024;
         my $pane  = $args{program}->pane_id;
+
+        # tmux reads the count as an int and, given one it cannot read,
+        # captures the visible screen alone.
+        my $from = $lines < 2**31 ? $lines : 2**31 - 1;
         return $self->_program_op($args{program})->then(
             sub {
                 $self->_cmd_op(
-                    ['capture-pane', '-p', '-J', '-t', $pane, '-S', -$lines]);
+                    ['capture-pane', '-p', '-J', '-t', $pane, '-S', -$from]);
             }
         )->then(
             sub ($result) {
