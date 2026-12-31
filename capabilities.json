@@ -92,6 +92,13 @@
           ]
         },
         {
+          "command": "list-panes",
+          "flags": [
+            "-F",
+            "-a"
+          ]
+        },
+        {
           "command": "clear-history",
           "flags": [
             "-t"

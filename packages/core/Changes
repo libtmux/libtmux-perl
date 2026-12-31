@@ -9,6 +9,7 @@ Unreleased
     - The program-argv capability names new_session, new_window and split_pane, whose command arrays no shell reads, from tmux 3.3a. It no longer names start_program and run_program, which program-owned covers.
     - start_program and run_program execute the program with no shell and no wrapper that prints: tmux executes an array of two or more elements, and /usr/bin/env a one-element array or a program whose environment option names PATH, PWD, SHELL or TMUX_PANE. env cannot start a program whose name is - or holds =, which throws LibTmux::X::InvalidArgument.
     - A program that cannot be executed does not fail start_program. Executed by tmux it reads as exit code 1 with no output; executed by env, as 127 when it is not found and 126 when it cannot be executed, with the reason env prints.
+    - start_program finds the pane it created when tmux cuts its answer off, as it does from 3.7 for a format that takes more than 100 ms, or does not answer in time. The start then goes on, or fails and removes the pane. The program methods ask again for a read that was cut off.
     - terminate_program signals only a process ID above zero: a pane that reports another value throws LibTmux::X::Codec. A signal the system refuses to deliver throws LibTmux::X::Transport instead of returning false.
     - capture_program and run_program can, rarely, miss the end of the output of a program that exits right after writing. No tmux release that runs a program rules it out. The exit code and signal are exact.
 

@@ -27,14 +27,48 @@ my $server = LibTmux::Server->new(
 
 # The tmux commands of one call, whose arguments follow the socket and -u.
 sub commands ($argv) {
-    my @names = $argv->[-1] eq '-V' ? '-V' : $argv->[4];
-    push @names, map { $argv->[$_] eq ';' ? $argv->[$_ + 1] : () } 5 .. $#$argv;
-    return @names;
+    return ['-V'] if $argv->[-1] eq '-V';
+    my @commands = ([]);
+    for my $word ($argv->@[4 .. $#$argv]) {
+        if ($word eq ';') { push @commands, [] }
+        else              { push $commands[-1]->@*, $word }
+    }
+    return @commands;
+}
+
+# What tmux prints for one command: a row for a format, by field name.
+sub row ($command, %value) {
+    my ($format) = grep { /#\{s/ } @$command;
+    return '' unless defined $format;
+    my @names = $format =~ /:(\@?[a-z_]+)\}/g;
+    return join("\t", map { $value{$_} // '' } @names) . "\n";
+}
+
+sub result (%fields) {
+    return bless {
+        stdout     => '',
+        stderr     => '',
+        exit_code  => 0,
+        signal     => 0,
+        raw_status => 0,
+        %fields
+        },
+        'LibTmux::CommandResult';
 }
 
 # A fake tmux: the executable reports one release and the daemon another, or
 # no daemon answers. Every tmux command it is asked to run is recorded.
 sub start ($binary, $daemon, %args) {
+    my %value = (
+        socket_path => '/owned',
+        pid         => 123,
+        start_time  => 456,
+        version     => $daemon // $binary,
+        session_id  => '$0',
+        window_id   => '@0',
+        pane_id     => '%0',
+        pane_pid    => 789
+    );
     my (@sent, $value, $error);
     my $fake = LibTmux::Server->new(
         executable  => '/missing-libtmux-test',
@@ -42,25 +76,29 @@ sub start ($binary, $daemon, %args) {
     );
     $fake->operation('start_program', command => ['true'], %args)->run(
         sub ($request, $done, $fail) {
-            my ($command, @rest) = commands($request->{argv});
-            push @sent, $command, @rest;
-            my $absent = $command eq 'display-message' && !defined $daemon;
-            my $stdout =
-                  $command eq '-V' ? "tmux $binary\n"
-                : $command eq 'display-message'
-                ? "/owned\t123\t456\t@{[$daemon // '']}\n"
-                : $command =~ /\Anew-/ ? "/owned\t123\t456\t\$0\t\@0\t%0\n"
-                :                        '';
-            $done->(
-                bless {
-                    stdout    => $absent ? '' : $stdout,
-                    stderr    => $absent ? "no server running on /owned\n" : '',
-                    exit_code => $absent ? 1                               : 0,
-                    signal     => 0,
-                    raw_status => $absent ? 256 : 0
-                },
-                'LibTmux::CommandResult'
-            );
+            my @commands = commands($request->{argv});
+            push @sent, map { $_->[0] } @commands;
+            my $first = $commands[0][0];
+            if ($first eq '-V') {
+                $done->(result(stdout => "tmux $binary\n"));
+            }
+            elsif ($first eq 'display-message' && !defined $daemon) {
+                $done->(
+                    result(
+                        stderr     => "no server running on /owned\n",
+                        exit_code  => 1,
+                        raw_status => 256
+                    )
+                );
+            }
+            else {
+                $done->(
+                    result(
+                        stdout => join '',
+                        map { row($_, %value) } @commands
+                    )
+                );
+            }
             return sub { };
         },
         sub ($result) { $value = $result },
@@ -90,14 +128,12 @@ sub failure ($code, $type, $label) {
 my $supported = start('3.8', '3.7');
 T2->ok($supported->{value} isa LibTmux::Program,
     'a daemon at the first release that runs programs starts one');
-T2->is(
-    $supported->{sent},
-    [
-        '-V',         'display-message', 'new-session', 'set-option',
-        'set-option', 'clear-history',   'respawn-pane'
-    ],
-    'retention is set on the placeholder before the program replaces it'
+my @started = (
+    '-V',         'display-message', 'new-session', 'set-option',
+    'set-option', 'clear-history',   'respawn-pane'
 );
+T2->is($supported->{sent}, \@started,
+    'retention is set on the placeholder before the program replaces it');
 T2->is(start('3.8', undef)->{sent}[2],
     'new-session', 'with no daemon the checked executable starts one');
 
@@ -159,6 +195,7 @@ failure(sub { $server->run_program(command => ['a'], lines => 0) },
     'InvalidArgument', 'run_program checks its bounds before it starts');
 failure(sub { $server->wait_program(program => '%1') },
     'InvalidArgument', 'a pane ID is not a program handle');
+
 my $handle = LibTmux::Program->_new(
     server_id  => '/owned',
     generation => '123/456',
@@ -171,7 +208,16 @@ failure(
 # A fake daemon of one release answers each program read about the handle.
 # The pane's PID is this process, so a delivered signal is counted here.
 sub handled ($name, $daemon, %pane) {
-    my ($pane_dead, $status) = ($pane{dead} // '0', $pane{status} // '');
+    my %value = (
+        socket_path      => '/owned',
+        pid              => 123,
+        start_time       => 456,
+        version          => $daemon,
+        pane_id          => '%0',
+        pane_pid         => $pane{pid}    // $$,
+        pane_dead        => $pane{dead}   // '0',
+        pane_dead_status => $pane{status} // ''
+    );
     @kills = ();
     my $delivered = 0;
     local $SIG{CONT} = sub { $delivered++ };
@@ -179,26 +225,16 @@ sub handled ($name, $daemon, %pane) {
     my %signal = $name eq 'terminate_program' ? (signal => 'CONT') : ();
     $server->operation($name, program => $handle, %signal)->run(
         sub ($request, $done, $fail) {
-            my @argv = $request->{argv}->@*;
+            my @commands = commands($request->{argv});
 
             # The executable is asked for its release once, then remembered.
-            my $binary = $argv[-1] eq '-V';
-            my $fields = () = $argv[-1] =~ /#\{/g;
-            my @row    = ('/owned', 123, 456, $daemon, '%0');
-            push @row, ($pane_dead, $status, '', $pane{pid} // $$);
-            push @sent, $argv[4] unless $binary;
+            if ($commands[0][0] eq '-V') {
+                $done->(result(stdout => "tmux 3.8\n"));
+                return sub { };
+            }
+            push @sent, map { $_->[0] } @commands;
             $done->(
-                bless {
-                      stdout => $binary ? "tmux 3.8\n"
-                    : $fields ? join("\t", @row[0 .. $fields - 1]) . "\n"
-                    : '',
-                    stderr     => '',
-                    exit_code  => 0,
-                    signal     => 0,
-                    raw_status => 0
-                },
-                'LibTmux::CommandResult'
-            );
+                result(stdout => join '', map { row($_, %value) } @commands));
             return sub { };
         },
         sub ($result) { $value = $result },
@@ -213,7 +249,7 @@ sub handled ($name, $daemon, %pane) {
 }
 my $running = handled('terminate_program', '3.7');
 T2->is([$running->{value} ? 1 : 0, $running->{delivered}],
-    [1, 1], 'terminate signals the PID of a running pane');
+    [1, 1], 'terminate signals the process of a running program');
 my $ended = handled('terminate_program', '3.7', dead => '1', status => '0');
 T2->is([$ended->{value} ? 1 : 0, $ended->{delivered}],
     [0, 0], 'terminate leaves the PID of a program that ended alone');

@@ -49,6 +49,136 @@ sub refusals ($server, $version) {
     T2->is([map { $_->name } $server->snapshot->sessions->@*],
         ['keep'], 'the session that existed before the calls survives');
 }
+
+# Run code while a hook answers each tmux call the library makes. The hook
+# gets the call's arguments and the code that sends them. What the hook itself
+# sends goes to tmux.
+our $answering = false;
+
+sub answered ($hook, $code) {
+    no warnings 'redefine';
+    my $send = \&LibTmux::Transport::run;
+    local *LibTmux::Transport::run = sub ($class, %request) {
+        my $answer = sub { $class->$send(%request) };
+        return $answer->() if $answering;
+        local $answering = true;
+        return $hook->($request{argv}, $answer);
+    };
+    return $code->();
+}
+
+sub sends ($argv, $command) {
+    grep { $_ eq $command } @$argv;
+}
+
+# What a call returns, or the failure it throws.
+sub outcome ($code) {
+    try { return $code->() }
+    catch ($error) { return "$error" }
+}
+
+# The answer tmux gives when it stops a format after the first field.
+sub cut ($result) {
+    my $stdout = join '', map { s/\t.*\n?\z/\t\n/sr } split /^/,
+        $result->stdout;
+    return bless {%$result, stdout => $stdout}, ref $result;
+}
+
+sub eventually ($code, $label) {
+    for (1 .. 250) {
+        return if $code->();
+        select undef, undef, undef, 0.02;
+    }
+    die "$label did not happen";
+}
+
+sub written ($file) {
+    eventually(sub { -s $file }, "writing $file");
+    open my $in, '<', $file or die "open $file: $!";
+    chomp(my $line = readline $in);
+    return $line;
+}
+
+# Every pane and what runs in it.
+sub holders ($server) {
+    return $server->cmd('list-panes', '-a', '-F',
+        '#{pane_id} #{pane_pid} #{pane_start_command}')->stdout;
+}
+
+sub asked ($server, $program, $format) {
+    return $server->cmd('display-message', '-p', '-t', $program->pane_id,
+        $format)->stdout =~ s/\n\z//r;
+}
+
+# From 3.7 tmux stops expanding a format after 100 ms and answers with what it
+# has.
+sub cut_answers ($server, $keep) {
+    my $before = holders($server);
+    my @exits  = (command => ['/bin/sh', '-c', 'exit 7'], timeout => 10);
+    my %place  = ('new-session' => [], 'new-window' => [session => $keep]);
+    for my $create (sort keys %place) {
+        my $exit = answered(
+            sub ($argv, $send) {
+                sends($argv, $create) ? cut($send->()) : $send->();
+            },
+            sub {
+                outcome(
+                    sub {
+                        $server->run_program(@exits, $place{$create}->@*)
+                            ->{exit_code};
+                    }
+                );
+            }
+        );
+        T2->is(
+            [$exit, holders($server)],
+            [7,     $before],
+            "a run whose $create receipt was cut off finds its pane"
+        );
+    }
+
+    # The command that starts the program is sent once, so its answer is left
+    # whole here.
+    my $count = 0;
+    my $exit  = answered(
+        sub ($argv, $send) {
+            my $result = $send->();
+            return $count++ % 2 || sends($argv, 'respawn-pane')
+                ? $result
+                : cut($result);
+        },
+        sub {
+            outcome(sub { $server->run_program(@exits)->{exit_code} });
+        }
+    );
+    T2->is(
+        [$exit, holders($server)],
+        [7,     $before],
+        'a run asks again for each record that was cut off'
+    );
+
+    my $start =
+        sub { $server->start_program(command => ['/bin/sleep', '120']) };
+    failure(
+        sub {
+            answered(
+                sub ($argv, $send) {
+                    my $result = $send->();
+                    LibTmux::X::Timeout->throw(
+                        message    => 'no answer in time',
+                        dispatched => true
+                    ) if sends($argv, 'new-session');
+                    return $result;
+                },
+                $start
+            );
+        },
+        'Timeout',
+        'a start reports that tmux did not answer in time'
+    );
+    T2->is(holders($server), $before, 'and removes the pane tmux had created');
+}
+
 LibTmuxFixture->run(
     sub ($server, $root) {
         my $keep = $server->new_session(
@@ -343,6 +473,8 @@ LibTmuxFixture->run(
         T2->ok(scalar(kill 0, $pid),
             'removing the pane leaves a program that ignores HUP running');
         kill 'KILL', $pid;
+
+        cut_answers($server, $keep);
     }
 );
 T2->done_testing;

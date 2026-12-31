@@ -72,6 +72,9 @@ sub run ($self, $executor, $done, $fail) {
 }
 
 sub _drive ($op, $executor, $done, $fail, $state) {
+
+    # Each continuation of a synchronous run nests in the one before it.
+    no warnings 'recursion';
     return if $state->{cancelled};
     if ($op->{tag} eq 'value') { $done->($op->{value}); return }
     if ($op->{tag} eq 'request') {
