@@ -107,10 +107,6 @@ sub _row_references ($node) {
     return @names ? \@names : undef;
 }
 
-# Problems with the "What is on here" directory in a class's POD: the
-# structure libtmux.org folds into a table, and a name for every =head2
-# method. A bold-led row names its methods in the L</name> links that follow
-# it; the row's own prose does not count.
 # The manifest libtmux.org reads, from the registry the refusals read. Every
 # value comes from the catalog; only the envelope and the key order are here.
 sub capability_manifest ($catalog) {
@@ -132,6 +128,10 @@ sub capability_manifest ($catalog) {
         );
 }
 
+# Problems with the "What is on here" directory in a class's POD: the
+# structure libtmux.org folds into a table, and a name for every =head2
+# method. A bold-led row names its methods in the L</name> links that follow
+# it; the row's own prose does not count.
 sub directory_problems ($file) {
     my $parser = Pod::Simple::SimpleTree->new;
     $parser->parse_file($file);
