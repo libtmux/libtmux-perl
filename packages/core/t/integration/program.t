@@ -327,6 +327,86 @@ sub recorded_process ($server, $root, $version) {
     T2->is(holders($server), $before, 'and its pane is removed');
 }
 
+# Somebody else runs respawn-pane on the program's pane.
+sub respawned ($server, $root, $version) {
+    my $other = sub ($program, @argv) {
+        $server->cmd('respawn-pane', '-k', '-t', $program->pane_id, '--',
+            @argv);
+    };
+    my $refused = sub ($program, $state) {
+        for my $name (qw(poll wait capture close)) {
+            my $method = "${name}_program";
+            failure(
+                sub {
+                    $server->$method(
+                        program => $program,
+                        $name eq 'wait' ? (timeout => 1) : ()
+                    );
+                },
+                'StaleReference',
+                "$method refuses a replacement that $state"
+            );
+        }
+        T2->like(
+            holders($server),
+            qr/^\Q@{[$program->pane_id]}\E /m,
+            'and the pane of the replacement stays'
+        );
+        outcome(sub { $server->cmd('kill-pane', '-t', $program->pane_id) });
+    };
+    my $before = holders($server);
+    my $exits  = [command => ['/bin/sh', '-c', 'exit 7']];
+
+    my $ended = $server->start_program(@$exits);
+    $server->wait_program(program => $ended, timeout => 10);
+    $server->cmd('break-pane', '-d', '-s', $ended->pane_id);
+    T2->is($server->poll_program(program => $ended)->{exit_code},
+        7, 'moving the pane keeps the exit of the program');
+    $other->($ended, '/bin/sh', '-c', 'exit 42');
+    eventually(sub { asked($server, $ended, '#{pane_dead_status}') eq '42' },
+        'the exit of the replacement');
+    T2->is(outcome(sub { $server->terminate_program(program => $ended) }),
+        false, 'terminate signals nothing after the program ended');
+    $refused->($ended, 'exited');
+
+    my ($program, $pid) = deaf_program($server, "$root/replaced", $version);
+    $other->($program, '/bin/sleep', '120');
+    my $replacement = asked($server, $program, '#{pane_pid}');
+    my @kill        = (program => $program, signal => 'KILL');
+    T2->is(outcome(sub { $server->terminate_program(@kill) }),
+        true, 'terminate signals the program after its pane was respawned');
+    select undef, undef, undef, 0.3;
+    T2->is([map { scalar kill 0, $_ } $pid, $replacement],
+        [0, 1], 'and not the replacement');
+    $refused->($program, 'runs');
+
+    # The pane is respawned between the check and the command.
+    for my $case (['capture_program', 'capture-pane'],
+        ['close_program', 'kill-pane'])
+    {
+        my ($method, $command) = @$case;
+        my $late = $server->start_program(@$exits);
+        $server->wait_program(program => $late, timeout => 10);
+        my $done;
+        failure(
+            sub {
+                answered(
+                    sub ($argv, $send) {
+                        $other->($late, '/bin/sleep', '120')
+                            if sends($argv, $command) && !$done++;
+                        return $send->();
+                    },
+                    sub { $server->$method(program => $late) }
+                );
+            },
+            'StaleReference',
+            "$method refuses a pane respawned just before $command"
+        );
+        outcome(sub { $server->cmd('kill-pane', '-t', $late->pane_id) });
+    }
+    T2->is(holders($server), $before, 'every pane of these runs is gone');
+}
+
 LibTmuxFixture->run(
     sub ($server, $root) {
         my $keep = $server->new_session(
@@ -624,6 +704,7 @@ LibTmuxFixture->run(
 
         cut_answers($server, $keep);
         recorded_process($server, $root, $version);
+        respawned($server, $root, $version);
         other_daemons();
     }
 );

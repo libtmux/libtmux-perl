@@ -109,6 +109,13 @@
           ]
         },
         {
+          "command": "set-hook",
+          "flags": [
+            "-p",
+            "-t"
+          ]
+        },
+        {
           "command": "display-message",
           "flags": [
             "-p",

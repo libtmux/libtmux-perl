@@ -151,6 +151,11 @@ T2->is(
     'retention is set on the placeholder before the program replaces it'
 );
 T2->is(
+    start('3.8', '3.8')->{sent},
+    [@started, 'set-hook', ('display-message') x 3],
+    'a daemon that runs hooks for a respawn gets one after the program is run'
+);
+T2->is(
     start('3.8', '3.7', refusals => 1)->{sent},
     [
         @started[0 .. 2],
