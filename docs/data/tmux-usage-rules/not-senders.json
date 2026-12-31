@@ -161,5 +161,57 @@
         ]
       }
     ]
+  },
+  {
+    "port": "perl",
+    "owner": "Server",
+    "names": [
+      "start_program"
+    ],
+    "commands": [
+      "start-server"
+    ],
+    "kind": "other-command",
+    "why": "start_program creates a session or window around a placeholder pane and respawns the program in that pane. It does not send start-server.",
+    "evidence": [
+      {
+        "at": "packages/core/lib/LibTmux/Server.pm",
+        "has": [
+          "'respawn-pane', '-k', '-t', $pane,"
+        ]
+      },
+      {
+        "at": "packages/core/lib/LibTmux/Server.pm",
+        "has": [
+          "$self->_run($self->operation('start_program', %args));"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "perl",
+    "owner": "Server",
+    "names": [
+      "close_program"
+    ],
+    "commands": [
+      "kill-server"
+    ],
+    "kind": "other-command",
+    "why": "close_program removes the one pane the program runs in. It does not send kill-server.",
+    "evidence": [
+      {
+        "at": "packages/core/lib/LibTmux/Server.pm",
+        "has": [
+          "->then(sub { $self->_cmd_op(['kill-pane', '-t', $pane]) })"
+        ]
+      },
+      {
+        "at": "packages/core/lib/LibTmux/Server.pm",
+        "has": [
+          "$self->_run($self->operation('close_program', %args));"
+        ]
+      }
+    ]
   }
 ]
