@@ -59,6 +59,10 @@ sub new ($class, %args) {
 
 sub execute ($self, %request) {
     my $future = $self->{loop}->new_future;
+
+    # The facade sets this for a command that must not be refused: it waits
+    # for its turn whatever the queue already holds.
+    my $admitted = delete $request{-admitted};
     if ($self->{closing}) {
         return $future->fail(
             LibTmux::Async::X::Closed->new(message => 'transport is closing'));
@@ -83,7 +87,7 @@ sub execute ($self, %request) {
     }
     else {
         $self->{queue} = [grep { !$_->{future}->is_ready } $self->{queue}->@*];
-        if ($self->{queue}->@* >= $self->{max_queue}) {
+        if (!$admitted && $self->{queue}->@* >= $self->{max_queue}) {
             $future->fail(
                 LibTmux::Async::X::QueueFull->new(
                     message    => 'async request queue is full',

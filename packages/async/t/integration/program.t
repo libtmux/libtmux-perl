@@ -171,6 +171,63 @@ LibTmuxFixture->run(
         T2->ok(!-e "$root/early",
             'a start cancelled before the program ran never runs it');
 
+        # Two commands at a time and one waiting: whatever a run sends after
+        # its start finds the queue full.
+        my $tight = LibTmux::Async::Server->new(
+            loop           => $loop,
+            socket_path    => "$root/s",
+            config_file    => '/dev/null',
+            executable     => $ENV{LIBTMUX_TEST_TMUX} // 'tmux',
+            timeout        => 5,
+            max_concurrent => 2,
+            max_queue      => 1
+        );
+        my $fill = sub ($channel) {
+            [map { $tight->cmd('wait-for', $channel) } 1 .. 5]
+        };
+        my $refused = sub ($futures) {
+            scalar grep {
+                $_->is_failed
+                    && ref(($_->failure)[0]) eq 'LibTmux::Async::X::QueueFull'
+            } @$futures;
+        };
+        my $release = sub ($channel, $futures) {
+            $sync->cmd('wait-for', '-S', $channel) for 1 .. 3;
+            $loop->await(Future->wait_all(@$futures));
+        };
+
+        my $full = $tight->run_program(command => ['/bin/sleep', '120']);
+        $settle->(sub { $panes->()->@* > $before->@* });
+        $loop->await($loop->delay_future(after => 0.3));
+        my $filled = $fill->('cancel');
+        $full->cancel;
+        T2->ok($refused->($filled) >= 2, 'the queue is full at the cancel');
+        $release->('cancel', $filled);
+        $settle->(sub { $panes->()->@* == $before->@* });
+        T2->is($panes->(), $before,
+            'a full queue does not keep a cancelled run from its removal');
+
+        my $busy = $tight->run_program(
+            command => [
+                '/bin/sh', '-c', 'touch "$1"; while [ -e "$1" ]; do :; done',
+                'sh',      "$root/busy"
+            ],
+            timeout => 20
+        );
+        $settle->(sub { -e "$root/busy" });
+        $loop->await($loop->delay_future(after => 0.3));
+        my $crowd = $fill->('polls');
+        unlink "$root/busy" or die "unlink $root/busy: $!";
+        $loop->await($loop->delay_future(after => 0.5));
+        T2->ok(!$busy->is_ready, 'a full queue delays a run');
+        $release->('polls', $crowd);
+        $loop->await($busy);
+        T2->ok($busy->is_done && $refused->($crowd) >= 2,
+            'and does not make it fail')
+            or T2->diag($busy->failure);
+        T2->is($panes->(), $before, 'its pane is removed');
+        $loop->await($tight->close);
+
         my $open = $async->run_program(
             command => [
                 '/bin/sh',                    '-c',

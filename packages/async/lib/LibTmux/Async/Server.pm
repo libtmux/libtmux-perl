@@ -24,7 +24,8 @@ sub new ($class, %args) {
 }
 
 sub _submit ($self, $name, %args) {
-    my $future = $self->{loop}->new_future;
+    my $future   = $self->{loop}->new_future;
+    my $admitted = delete $args{-admitted};
     return $future->fail(
         LibTmux::Async::X::Closed->new(message => 'async server is closing'))
         if $self->{closing};
@@ -41,6 +42,7 @@ sub _submit ($self, $name, %args) {
     $future->on_ready(sub { delete $self->{operations}{$id} });
     my $cancel = $operation->run(
         sub ($request, $done, $fail) {
+            $request->{-admitted} = $admitted;
             my $request_future = $self->{transport}->execute(%$request);
             $request_future->on_done(sub ($result) { $done->($result) });
             $request_future->on_fail(sub ($error) { $fail->($error) });
@@ -56,15 +58,18 @@ sub _submit ($self, $name, %args) {
 
 # Run an operation to its end whatever its caller does. close waits for it,
 # so what a cancelled program run created is removed before the transport
-# stops.
-sub _keep ($self, $operation) {
+# stops. The queue can refuse only its first command, and not that one either
+# when the operation is admitted already: a full queue must not leave a pane.
+sub _keep ($self, $operation, $admitted = false) {
     my $future = $self->{loop}->new_future;
     my $id     = ++$self->{next_id};
     $self->{kept}{$id} = $future;
     $future->on_ready(sub { delete $self->{kept}{$id} });
     $operation->run(
         sub ($request, $done, $fail) {
-            my $sent = $self->{transport}->execute(%$request);
+            my $sent =
+                $self->{transport}->execute(%$request, -admitted => $admitted);
+            $admitted = true;
             $sent->on_done(sub ($result) { $done->($result) });
             $sent->on_fail(sub ($error) { $fail->($error) });
             $sent->on_cancel(
@@ -209,6 +214,7 @@ sub _composite ($self, $name, $args, $build) {
 }
 
 sub wait_program ($self, %args) {
+    my $admitted = delete $args{-admitted};
     return $self->_composite(
         'wait_program',
         \%args,
@@ -223,8 +229,11 @@ sub wait_program ($self, %args) {
                 $pause = $pause < 0.1 ? ($pause || 0.005) * 2 : 0.2;
                 $rest->then(
                     sub {
-                        $self->_submit('poll_program',
-                            program => $args{program});
+                        $self->_submit(
+                            'poll_program',
+                            program   => $args{program},
+                            -admitted => $admitted
+                        );
                     }
                 );
             }
@@ -256,15 +265,34 @@ sub run_program ($self, %args) {
             my %screen = map { $_ => delete $args{$_} }
                 grep { exists $args{$_} } qw(lines max_bytes);
             my $program;
-            my $close = sub { $self->close_program(program => $program) };
-            my $run   = $self->start_program(%args)->then(
+
+            # Kept, so a facade that is closing still removes the pane.
+            my $close = sub {
+                $self->_keep(
+                    $self->{core}
+                        ->operation('close_program', program => $program),
+                    true
+                );
+            };
+
+            # The start is the run's one place in the queue.
+            my $run = $self->start_program(%args)->then(
                 sub ($started) {
                     $program = $started;
-                    $self->wait_program(program => $program, %wait);
+                    $self->wait_program(
+                        program   => $program,
+                        -admitted => true,
+                        %wait
+                    );
                 }
             )->then(
                 sub ($exit) {
-                    $self->capture_program(program => $program, %screen)
+                    $self->_submit(
+                        'capture_program',
+                        program   => $program,
+                        -admitted => true,
+                        %screen
+                        )
                         ->then(
                         sub ($screen) { Future->done({%$exit, %$screen}) });
                 }
@@ -282,15 +310,7 @@ sub run_program ($self, %args) {
                     );
                 }
             );
-
-            # Kept, so a facade that is closing still removes the pane.
-            $run->on_cancel(
-                sub {
-                    $self->_keep($self->{core}
-                            ->operation('close_program', program => $program))
-                        if $program;
-                }
-            );
+            $run->on_cancel(sub { $close->() if $program });
             return $run;
         }
     );
@@ -515,6 +535,8 @@ See L<LibTmux::Server/batch> for arguments, returned value, and completion.
 =head2 start_program
 
 See L<LibTmux::Server/start_program> for arguments, returned value, and completion.
+The start takes one place in the queue: only its first command can fail with
+L<QueueFull|LibTmux::Async::X/QueueFull>, before anything is created.
 Cancelling the Future while the program is starting does not stop the tmux
 command in flight: the start reads its answer and, instead of running the
 program, removes the pane it had created. A program that tmux had not been
@@ -559,9 +581,12 @@ versionadded: 0.004
 =head2 run_program
 
 See L<LibTmux::Server/run_program> for arguments, returned value, and completion.
-Cancelling the Future after the program started requests removal of its pane
-and does not wait for it; cancelling earlier is as L</start_program> describes.
-L</close> cancels a run the same way and waits for the removal.
+The run takes one place in the queue, as L</start_program> does: a full queue
+refuses it before anything is created, and delays its later commands but never
+refuses them. Cancelling the Future after the program started requests removal
+of its pane, which a full queue delays too, and does not wait for it;
+cancelling earlier is as L</start_program> describes. L</close> cancels a run
+the same way and waits for the removal.
 
 versionadded: 0.004
 
