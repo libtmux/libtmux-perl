@@ -34,18 +34,18 @@
       "kill-server"
     ],
     "kind": "no-send",
-    "why": "Async close cancels pending operations and closes its owned transport. It never requests daemon destruction.",
+    "why": "Async close cancels pending operations, waits for the removal of panes that cancelled program runs created, and closes its owned transport. It never requests daemon destruction.",
     "evidence": [
       {
         "at": "packages/async/lib/LibTmux/Async/Server.pm",
         "has": [
-          "$_->cancel for values $self->{operations}->%*;"
+          "$_->cancel for @active;"
         ]
       },
       {
         "at": "packages/async/lib/LibTmux/Async/Server.pm",
         "has": [
-          "return $self->{transport}->close;"
+          "$self->{transport}->close->on_ready("
         ]
       }
     ]
