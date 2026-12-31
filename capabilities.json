@@ -1,0 +1,113 @@
+{
+  "schema": "libtmux-capabilities/1",
+  "port": "perl",
+  "floor": {
+    "minimum": "3.3a"
+  },
+  "capabilities": [
+    {
+      "id": "program-argv",
+      "name": "Literal program arguments",
+      "summary": "Start a program from an executable and literal arguments that no shell reads.",
+      "since": "3.3a",
+      "handling": "refuse",
+      "error": "LibTmux::X::Unsupported",
+      "apis": [
+        "LibTmux::Server::start_program",
+        "LibTmux::Server::run_program",
+        "LibTmux::Async::Server::start_program",
+        "LibTmux::Async::Server::run_program"
+      ],
+      "commands": [
+        {
+          "command": "respawn-pane",
+          "flags": [
+            "-k"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "program-owned",
+      "name": "Owned terminal programs",
+      "summary": "Start a terminal program and collect its output, status and cleanup.",
+      "since": "3.3a",
+      "handling": "refuse",
+      "error": "LibTmux::X::Unsupported",
+      "apis": [
+        "LibTmux::Server::start_program",
+        "LibTmux::Server::run_program",
+        "LibTmux::Server::poll_program",
+        "LibTmux::Server::wait_program",
+        "LibTmux::Server::capture_program",
+        "LibTmux::Server::terminate_program",
+        "LibTmux::Server::close_program",
+        "LibTmux::Async::Server::start_program",
+        "LibTmux::Async::Server::run_program",
+        "LibTmux::Async::Server::poll_program",
+        "LibTmux::Async::Server::wait_program",
+        "LibTmux::Async::Server::capture_program",
+        "LibTmux::Async::Server::terminate_program",
+        "LibTmux::Async::Server::close_program"
+      ],
+      "commands": [
+        {
+          "command": "new-session",
+          "flags": [
+            "-F",
+            "-P",
+            "-d"
+          ]
+        },
+        {
+          "command": "new-window",
+          "flags": [
+            "-F",
+            "-P",
+            "-d",
+            "-t"
+          ]
+        },
+        {
+          "command": "set-option",
+          "flags": [
+            "-p",
+            "-t"
+          ]
+        },
+        {
+          "command": "respawn-pane",
+          "flags": [
+            "-c",
+            "-e",
+            "-k",
+            "-t"
+          ]
+        },
+        {
+          "command": "display-message",
+          "flags": [
+            "-p",
+            "-t"
+          ]
+        },
+        {
+          "command": "capture-pane",
+          "flags": [
+            "-J",
+            "-S",
+            "-p",
+            "-t"
+          ]
+        },
+        {
+          "command": "kill-pane",
+          "flags": [
+            "-t"
+          ]
+        }
+      ]
+    }
+  ],
+  "workarounds": []
+}

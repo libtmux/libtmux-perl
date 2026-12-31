@@ -25,6 +25,9 @@ upgrading.
   argument array in a pane the library creates, with `start_program`,
   `run_program`, `wait_program`, `capture_program`, `terminate_program` and
   `close_program`, and read its exit code or signal.
+- [`capabilities.json`](capabilities.json) records the tmux release each
+  optional feature needs. It is generated from the registry the library
+  refuses with, and lists the `program-argv` and `program-owned` entries.
 
 ## 0.003 - 2026-11-13
 
