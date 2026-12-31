@@ -92,7 +92,7 @@ sub _process_op ($self, $argv, %options) {
     );
 }
 
-sub _raw_op ($self, $argv, %options) {
+sub _literal_args ($argv) {
     LibTmux::X::InvalidArgument->throw(
         message => 'argv must be a nonempty array')
         unless ref($argv) eq 'ARRAY' && @$argv;
@@ -101,10 +101,13 @@ sub _raw_op ($self, $argv, %options) {
             message => 'arguments must be defined NUL-free scalars')
             if !defined($_) || ref($_) || /\0/;
     }
-    my @literal = map { my $value = "$_"; $value =~ s/;\z/\\;/; $value } @$argv;
+    return map { my $value = "$_"; $value =~ s/;\z/\\;/; $value } @$argv;
+}
+
+sub _raw_op ($self, $argv, %options) {
 
     # Preserve framing bytes even when the caller's locale is not UTF-8.
-    $self->_process_op([$self->_prefix, '-u', @literal], %options);
+    $self->_process_op([$self->_prefix, '-u', _literal_args($argv)], %options);
 }
 
 sub _checked ($self, $operation) {
@@ -134,6 +137,14 @@ sub _checked ($self, $operation) {
 
 sub _cmd_op ($self, $argv, %options) {
     $self->_checked($self->_raw_op($argv, %options));
+}
+
+# Several commands in one tmux call. Nothing else runs in the daemon between
+# them, and the first that fails ends the call.
+sub _chain_op ($self, @commands) {
+    my @argv = map { (';', _literal_args($_)) } @commands;
+    shift @argv;
+    $self->_checked($self->_process_op([$self->_prefix, '-u', @argv]));
 }
 
 sub at_least ($class, $version, $minimum) {
@@ -568,26 +579,32 @@ sub _program_op ($self, $program, @tokens) {
     );
 }
 
+# tmux executes two or more arguments itself. It hands a single argument to a
+# shell, and writes its own PATH, PWD, SHELL and TMUX_PANE over the values -e
+# gives, so env starts those. env takes the environment as arguments: none of
+# it can change how env itself runs.
+# https://github.com/tmux/tmux/blob/3.7/spawn.c#L322-L348
+# https://github.com/tmux/tmux/blob/3.7/spawn.c#L427-L431
+# https://github.com/tmux/tmux/blob/3.7/spawn.c#L459-L487
+sub _program_command ($argv, $environment) {
+    my @pairs = map { "$_=$environment->{$_}" } sort keys %$environment;
+    return ((map { ('-e', $_) } @pairs), '--', @$argv)
+        if @$argv > 1
+        && !grep { exists $environment->{$_} } qw(PATH PWD SHELL TMUX_PANE);
+    LibTmux::X::InvalidArgument->throw(
+        message => 'env cannot start a program whose name is - or holds =')
+        if $argv->[0] =~ /=|\A-\z/;
+    return ('--', '/usr/bin/env', '--', @pairs, @$argv);
+}
+
 sub _start_program_op ($self, %args) {
     _pane_command(\%args);
-
-    # tmux's own exec of a missing program exits with 1 and says nothing, so
-    # one wrapper runs every program and reports a failed exec the same way.
-    my @command = (
-        $^X,
-        '-e',
-'exec {$ARGV[0]} @ARGV or do { print STDERR "$ARGV[0]: $!\n"; exit 127 }',
-        '--',
-        $args{command}->@*
-    );
+    my @command = _program_command($args{command}, $args{environment} // {});
     LibTmux::X::InvalidArgument->throw(
         message => 'width and height need a new session; omit session')
         if exists($args{session})
         && (exists($args{width}) || exists($args{height}));
-    my @spawn;
-    push @spawn, ('-c', _literal_format($args{cwd})) if exists $args{cwd};
-    push @spawn, map { ('-e', $_ . '=' . $args{environment}{$_}) }
-        sort keys %{$args{environment} // {}};
+    unshift @command, ('-c', _literal_format($args{cwd})) if exists $args{cwd};
     my $gone = $args{-gone} // sub { false };
 
     # Thrown inside the start, so the pane it created is removed as after
@@ -624,12 +641,12 @@ sub _start_program_op ($self, %args) {
         }
         );
 
-    # The placeholder cannot exit, so retention is on before the program
+    # The placeholder does not exit, so retention is on before the program
     # runs and a program that exits at once is still kept.
     return $session->then(
         sub ($argv) {
             $stop->();
-            $self->_cmd_op([@$argv, '--', $^X, '-e', 'sleep']);
+            $self->_cmd_op([@$argv, '--', '/bin/sh', '-c', 'read -r line']);
         }
     )->then(
         sub ($result) {
@@ -648,20 +665,20 @@ sub _start_program_op ($self, %args) {
                 generation => "$created{pid}/$created{start_time}",
                 map { $_ => $created{$_} } qw(session_id window_id pane_id)
             );
-            my @retain = ('set-option', '-p', '-t', $pane, '--');
-            return $self->_cmd_op([@retain, 'remain-on-exit', 'on'])->then(
-                sub {
-                    $self->_cmd_op([@retain, 'remain-on-exit-format', '']);
-                }
-            )->then(
+            my %retain =
+                ('remain-on-exit' => 'on', 'remain-on-exit-format' => '');
+            my @run =
+                map { ['set-option', '-p', '-t', $pane, '--', $_, $retain{$_}] }
+                sort keys %retain;
+
+            # A respawn clears the screen and keeps the history, where what
+            # the placeholder printed can have scrolled.
+            push @run, ['clear-history', '-t', $pane];
+            push @run, ['respawn-pane', '-k', '-t', $pane, @command];
+            return LibTmux::Operation->value(undef)->then(
                 sub {
                     $stop->();
-                    $self->_cmd_op(
-                        [
-                            'respawn-pane', '-k', '-t', $pane,
-                            @spawn,         '--', @command
-                        ]
-                    );
+                    $self->_chain_op(@run);
                 }
             )->then(sub { $stop->(); $program })->catch(
                 sub ($error) {
@@ -1927,21 +1944,31 @@ one-element array runs that executable with no arguments. Without C<session>
 the pane is the only one of a new detached session, which C<width> and
 C<height> size; with C<session> it is a new window of that session.
 
-The pane is created around a placeholder with C<remain-on-exit> on, and only
-then becomes the program, so the pane and the exit evidence outlive a program
-that exits at once. Merged stdout and stderr are rendered by the terminal;
-there is no separate byte stream. Send input to L<LibTmux::Program/pane_id>
-with L</send_text> or L</send_keys>.
+tmux executes the program itself, so nothing else writes to its terminal.
+C</usr/bin/env> starts it instead when the array has one element, which tmux
+would hand to a shell, or when C<environment> names C<PATH>, C<PWD>, C<SHELL>
+or C<TMUX_PANE>, which tmux would set itself. It writes nothing unless it
+cannot execute the program, and C<environment> acts on the program alone, not
+on C<env>. A loader variable in tmux's own environment, such as
+C<LD_PRELOAD>, acts on both. C<env> cannot start a program whose name is C<->
+or holds C<=>; that throws L<LibTmux::X/InvalidArgument>.
+
+The pane is created around a placeholder, a shell that waits, with
+C<remain-on-exit> on, and only then becomes the program, so the pane and the
+exit evidence outlive a program that exits at once. Merged stdout and stderr
+are rendered by the terminal; there is no separate byte stream. Send input to
+L<LibTmux::Program/pane_id> with L</send_text> or L</send_keys>.
 
 C<environment> gives NAME/value pairs to the program. Each pair is an argument
 of the tmux command that starts it, so this host's process list shows the
 values while that command runs. Do not pass a secret this way.
 
-A program that cannot be executed does not fail the start. The pane's process
-prints the program name and the system's reason and exits with code 127, as a
-shell reports it, so L</wait_program> returns C<exit_code> 127 and
-L</capture_program> shows why. A program that itself exits with 127 reads the
-same.
+A program that cannot be executed does not fail the start; it reads as a
+program that exited. Where tmux executes it, L</wait_program> returns
+C<exit_code> 1 and there is no output: tmux reports no reason. Where C<env>
+does, C<exit_code> is 127 for a program that is not found and 126 for one that
+is found and cannot be executed, and L</capture_program> shows the reason
+C<env> printed.
 
 The connected daemon must provide the C<program-owned> capability, which
 starts at tmux 3.7. An older daemon throws

@@ -92,6 +92,12 @@
           ]
         },
         {
+          "command": "clear-history",
+          "flags": [
+            "-t"
+          ]
+        },
+        {
           "command": "display-message",
           "flags": [
             "-p",

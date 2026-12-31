@@ -174,24 +174,93 @@ LibTmuxFixture->run(
             'cwd, environment and geometry reach the program'
         );
 
-        # tmux's own exec of a missing program exits with 1 and prints
-        # nothing. tmux can drop the last output of a program that exits at
-        # once, so the reason is read from the first run that kept it.
-        for my $argv (['/nonexistent/program', 'x'], ['/nonexistent/program']) {
-            my ($missing, $reason);
-            for (1 .. 5) {
-                $missing = $server->run_program(command => $argv);
-                $reason  = $missing->{output};
-                last if length $reason;
+        # tmux and env start a program, so a locale that is not installed and
+        # a module Perl cannot load reach the program and change nothing.
+        my %hostile = (LC_ALL => 'xx_XX.UTF-8', PERL5OPT => '-MNoSuchModule');
+        my $quiet   = "$root/quiet";
+        open $script, '>', $quiet or die "Write $quiet: $!";
+        print {$script} "#!/bin/sh\necho \"\$LC_ALL \$PERL5OPT\"\n"
+            . "unset LC_ALL PERL5OPT\n'$^X' -e '$drawn'\n";
+        close $script;
+        chmod 0700, $quiet or die "chmod $quiet: $!";
+        my $hears = sub ($label, %start) {
+            for my $argv ([$quiet], [$quiet, 'x']) {
+                my $run = $server->run_program(
+                    command => $argv,
+                    timeout => 10,
+                    %start
+                );
+                T2->is(
+                    [$run->@{qw(exit_code output)}],
+                    [0, "xx_XX.UTF-8 -MNoSuchModule\n"],
+                    "$label reaches a program of "
+                        . @$argv
+                        . ' arguments, and only the program writes'
+                );
             }
-            T2->is(
-                [$missing->{exit_code}, $reason],
-                [127, "/nonexistent/program: No such file or directory\n"],
-                'a missing program of '
-                    . @$argv
-                    . ' arguments exits with 127 and prints why'
-            );
+        };
+        $hears->('environment', environment => \%hostile);
+        $server->cmd('set-environment', '-g', $_, $hostile{$_})
+            for sort keys %hostile;
+        $hears->("the daemon's environment");
+        $server->cmd('set-environment', '-gu', $_) for sort keys %hostile;
+
+        # The loader prints one line for each process it starts here, and in
+        # one row the placeholder's line scrolls into the history.
+        $server->cmd('set-environment', '-g', 'LD_PRELOAD', '/missing.so');
+        my $loader = $server->run_program(
+            command =>
+                ['/bin/sh', '-c', 'unset LD_PRELOAD; "$@"', 'sh', @drawn],
+            width   => 200,
+            height  => 1,
+            timeout => 10
+        );
+        $server->cmd('set-environment', '-gu', 'LD_PRELOAD');
+        T2->is(scalar(() = $loader->{output} =~ /missing\.so/g),
+            1, "the placeholder's output is not the program's");
+
+        # tmux writes its own value over -e for these names.
+        my %named = (
+            PATH      => '/nowhere:/usr/bin:/bin',
+            PWD       => '/nowhere',
+            SHELL     => '/bin/none',
+            TMUX_PANE => '%none'
+        );
+        my $told = $server->run_program(
+            command => [
+                '/bin/sh',
+                '-c',
+                'tr "\0" "\n" </proc/$$/environ'
+                    . ' | grep -E "^(PATH|PWD|SHELL|TMUX_PANE)=" | sort; "$@"',
+                'sh',
+                @drawn
+            ],
+            environment => \%named,
+            timeout     => 10
+        );
+        T2->is(
+            $told->{output},
+            join('', map { "$_=$named{$_}\n" } sort keys %named),
+            'environment sets the names tmux sets itself'
+        );
+
+        # tmux says nothing when it cannot execute a program; env does. tmux
+        # can drop the last output of a program that exits at once, so env's
+        # reason is read from the first run that kept it.
+        my $silent =
+            $server->run_program(command => ['/nonexistent/program', 'x']);
+        T2->is([$silent->@{qw(exit_code output)}],
+            [1, ''], 'a missing program of 2 arguments exits with 1');
+        my $missing;
+        for (1 .. 5) {
+            $missing =
+                $server->run_program(command => ['/nonexistent/program']);
+            last if length $missing->{output};
         }
+        T2->is($missing->{exit_code},
+            127, 'a missing program of 1 argument exits with 127');
+        T2->like($missing->{output}, qr{/nonexistent/program},
+            'and env names it');
 
         my $long = $server->start_program(
             command => [$^X, '-e', 'print "row $_\n" for 1 .. 300; ' . $drawn],

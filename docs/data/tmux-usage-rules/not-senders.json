@@ -177,7 +177,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "'respawn-pane', '-k', '-t', $pane,"
+          "push @run, ['respawn-pane', '-k', '-t', $pane, @command];"
         ]
       },
       {

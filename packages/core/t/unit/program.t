@@ -25,6 +25,13 @@ my $server = LibTmux::Server->new(
     socket_name => 'fake'
 );
 
+# The tmux commands of one call, whose arguments follow the socket and -u.
+sub commands ($argv) {
+    my @names = $argv->[-1] eq '-V' ? '-V' : $argv->[4];
+    push @names, map { $argv->[$_] eq ';' ? $argv->[$_ + 1] : () } 5 .. $#$argv;
+    return @names;
+}
+
 # A fake tmux: the executable reports one release and the daemon another, or
 # no daemon answers. Every tmux command it is asked to run is recorded.
 sub start ($binary, $daemon, %args) {
@@ -35,9 +42,8 @@ sub start ($binary, $daemon, %args) {
     );
     $fake->operation('start_program', command => ['true'], %args)->run(
         sub ($request, $done, $fail) {
-            my @argv    = $request->{argv}->@*;
-            my $command = $argv[-1] eq '-V' ? '-V' : $argv[4];
-            push @sent, $command;
+            my ($command, @rest) = commands($request->{argv});
+            push @sent, $command, @rest;
             my $absent = $command eq 'display-message' && !defined $daemon;
             my $stdout =
                   $command eq '-V' ? "tmux $binary\n"
@@ -88,7 +94,7 @@ T2->is(
     $supported->{sent},
     [
         '-V',         'display-message', 'new-session', 'set-option',
-        'set-option', 'respawn-pane'
+        'set-option', 'clear-history',   'respawn-pane'
     ],
     'retention is set on the placeholder before the program replaces it'
 );
@@ -145,6 +151,10 @@ failure(
     'InvalidArgument',
     'geometry with an existing session is refused before I/O'
 );
+for my $argv (['a=b'], ['-']) {
+    failure(sub { $server->start_program(command => $argv) },
+        'InvalidArgument', "env would not run '$argv->[0]' as a program");
+}
 failure(sub { $server->run_program(command => ['a'], lines => 0) },
     'InvalidArgument', 'run_program checks its bounds before it starts');
 failure(sub { $server->wait_program(program => '%1') },
