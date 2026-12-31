@@ -669,7 +669,7 @@ sub _program_command ($argv, $environment) {
 }
 
 my @PLACED = qw(socket_path pid start_time version
-    session_id window_id pane_id);
+    session_id window_id pane_id pane_pid);
 
 # Find the pane whose placeholder was started with this mark.
 sub _marked_op ($self, $mark, $left = $ATTEMPTS) {
@@ -753,10 +753,11 @@ sub _place_op ($self, $args, $stop) {
     );
 }
 
-sub _placed_program ($row) {
+sub _placed_program ($row, $process) {
     return LibTmux::Program->_new(
         server_id  => $row->{socket_path},
         generation => "$row->{pid}/$row->{start_time}",
+        process    => $process,
         map { $_ => $row->{$_} } qw(session_id window_id pane_id)
     );
 }
@@ -767,7 +768,9 @@ sub _undo_op ($self, $row, $error) {
 
     # Another daemon answers now.
     $fail->() if blessed($error) && $error->isa('LibTmux::X::StaleReference');
-    return $self->_held_op(_placed_program($row),
+
+    # Whether the placeholder or the program runs by now is not known.
+    return $self->_held_op(_placed_program($row, {}),
         sub { ['kill-pane', '-t', $row->{pane_id}] })
         ->then($fail)
         ->catch($fail);
@@ -805,11 +808,35 @@ sub _start_program_op ($self, %args) {
             # the placeholder printed can have scrolled.
             push @run, ['clear-history', '-t', $pane];
             push @run, ['respawn-pane', '-k', '-t', $pane, @command];
-            my $program = _placed_program($placed);
-            return $self->_held_op($program, sub { $stop->(); @run })->then(
+
+            # Each reply has 100 ms of its own.
+            my @process = qw(pane_pid pid);
+            push @run,
+                (
+                [
+                    'display-message', '-p',
+                    '-t',              $pane,
+                    LibTmux::Codec->format(@process)
+                ]
+                ) x 3;
+            my $waits =
+                LibTmux::Program::_recorded($placed->@{qw(pane_pid pid)});
+            my $holder = _placed_program($placed, $waits);
+            return $self->_held_op($holder, sub { $stop->(); @run })->then(
                 sub ($result) {
                     $stop->();
-                    return $program;
+                    my ($row) = grep { defined }
+                        map { _whole($_, @process) } split /^/, $result->stdout;
+                    LibTmux::X::Codec->throw(message =>
+                            'tmux gave no process ID for the program it started'
+                    ) unless $row && $row->{pane_pid} =~ /\A[1-9][0-9]*\z/;
+                    my $process = LibTmux::Program::_recorded($row->{pane_pid},
+                        $placed->{pid});
+
+                    # /proc showed the placeholder, so a program it does not
+                    # show has ended.
+                    $process->{started} //= '' if defined $waits->{started};
+                    return _placed_program($placed, $process);
                 }
             )->catch(sub ($error) { $self->_undo_op($placed, $error) });
         }
@@ -1127,23 +1154,19 @@ sub _prepare ($self, $name, %args) {
         LibTmux::X::InvalidArgument->throw(
             message => 'signal must be a signal name such as TERM')
             unless $signal && defined $known;
+        my $process = $args{program}->{process};
         return $self->_program_op($args{program},
-            qw(pane_dead pane_dead_status pane_dead_signal pane_pid))->then(
+            qw(pane_dead pane_dead_status pane_dead_signal))->then(
             sub ($row) {
-
-                # A reaped PID can belong to another process by now.
                 return false if LibTmux::Program::_exit($row);
-
-                # A pane whose respawn failed at fork reports -1, which kill
-                # takes for every process this user may signal.
-                my $pid = $row->{pane_pid};
-                LibTmux::X::Codec->throw(
-                    message => 'invalid program process ID')
-                    unless $pid =~ /\A[1-9][0-9]*\z/;
-                return true if kill $signal, $pid;
+                LibTmux::X::Transport->throw(message =>
+                        "/proc does not show the processes of this tmux server")
+                    unless defined $process->{started};
+                return false unless LibTmux::Program::_running($process);
+                return true if kill $signal, $process->{id};
                 return false if $!{ESRCH};
-                LibTmux::X::Transport->throw(
-                    message => "signal $known to process $pid failed: $!");
+                LibTmux::X::Transport->throw(message =>
+                        "signal $known to process $process->{id} failed: $!");
             }
             );
     }
@@ -2186,10 +2209,15 @@ sent. The signal goes to that one process on this host, not to its children,
 and the pane stays; follow with L</wait_program> to read how the program
 ended. An unknown signal name throws L<LibTmux::X/InvalidArgument>.
 
-The process ID is read from tmux and then signalled from Perl, in two steps. A
-pane that reports no process ID above zero throws L<LibTmux::X/Codec> and
-nothing is signalled. A signal the system refuses to deliver, as for a process
-that now runs as another user, throws L<LibTmux::X/Transport>.
+The process is the one tmux started, by the ID and start time recorded then,
+not what the pane holds now. So a program that closed its terminal is still
+signalled, and a process that got the ID later never is.
+
+The start time comes from F</proc>. When F</proc> does not show the processes
+of this tmux server, as for a daemon in another container, the method throws
+L<LibTmux::X/Transport> and signals nothing. A signal the system refuses to
+deliver, as for a process that now runs as another user, throws
+L<LibTmux::X/Transport> too.
 
     $server->terminate_program(program => $program, signal => 'INT');
 
@@ -2210,7 +2238,8 @@ the pane's terminal
 the system then sends C<HUP> to the program. A program that ignores C<HUP>
 keeps running without a terminal, and nothing here reports it. To be sure a
 program is gone, call L</terminate_program> with C<signal =E<gt> 'KILL'> and
-then L</wait_program> before closing.
+then L</wait_program> before closing. This holds for a program that has closed
+its terminal too.
 
     $server->close_program(program => $program);
 

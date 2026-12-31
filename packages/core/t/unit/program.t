@@ -70,7 +70,7 @@ sub start ($binary, $daemon, %args) {
         session_id  => '$0',
         window_id   => '@0',
         pane_id     => '%0',
-        pane_pid    => 789
+        pane_pid    => delete $args{pane_pid} // 789
     );
     my (@sent, $value, $error);
     my $fake = LibTmux::Server->new(
@@ -145,11 +145,20 @@ my @started = (
     'if-shell', 'set-option',      'set-option',  'clear-history',
     'respawn-pane'
 );
-T2->is($supported->{sent}, \@started,
-    'retention is set on the placeholder before the program replaces it');
+T2->is(
+    $supported->{sent},
+    [@started, ('display-message') x 3],
+    'retention is set on the placeholder before the program replaces it'
+);
 T2->is(
     start('3.8', '3.7', refusals => 1)->{sent},
-    [@started[0 .. 2], @started[3 .. 8], @started[3 .. 8]],
+    [
+        @started[0 .. 2],
+        @started[3 .. 8],
+        ('display-message') x 3,
+        @started[3 .. 8],
+        ('display-message') x 3
+    ],
     'a refused call is sent again after another read'
 );
 my $never = start('3.8', '3.7', refusals => 99);
@@ -157,6 +166,13 @@ T2->ok(blessed($never->{error}) && $never->{error}->isa('LibTmux::X::Codec'),
     'a call that tmux keeps refusing fails')
     or T2->diag($never->{error} // 'no error');
 
+for my $pid (-1, 0, '12x') {
+    my $error = start('3.8', '3.7', pane_pid => $pid)->{error};
+    T2->ok(
+        blessed($error) && $error->isa('LibTmux::X::Codec'),
+        "a start refuses '$pid' as the process ID of its program"
+    ) or T2->diag($error // 'no error');
+}
 T2->is(start('3.8', undef)->{sent}[2],
     'new-session', 'with no daemon the checked executable starts one');
 
@@ -219,17 +235,25 @@ failure(sub { $server->run_program(command => ['a'], lines => 0) },
 failure(sub { $server->wait_program(program => '%1') },
     'InvalidArgument', 'a pane ID is not a program handle');
 
-my $handle = LibTmux::Program->_new(
-    server_id  => '/owned',
-    generation => '123/456',
-    pane_id    => '%0'
-);
+sub handle (%process) {
+    return LibTmux::Program->_new(
+        server_id  => '/owned',
+        generation => '123/456',
+        pane_id    => '%0',
+        process    => {
+            id      => $$,
+            started => LibTmux::Program::_process($$)->{started},
+            %process
+        }
+    );
+}
+my $handle = handle();
 failure(
     sub { $server->terminate_program(program => $handle, signal => 'NOPE') },
     'InvalidArgument', 'an unknown signal name is refused before I/O');
 
 # A fake daemon of one release answers each program read about the handle.
-# The pane's PID is this process, so a delivered signal is counted here.
+# The program is this process, so a delivered signal is counted here.
 sub handled ($name, $daemon, %pane) {
     my %value = (
         socket_path      => '/owned',
@@ -246,7 +270,8 @@ sub handled ($name, $daemon, %pane) {
     local $SIG{CONT} = sub { $delivered++ };
     my (@sent, $value, $error);
     my %signal = $name eq 'terminate_program' ? (signal => 'CONT') : ();
-    $server->operation($name, program => $handle, %signal)->run(
+    $server->operation($name, program => $pane{program} // $handle, %signal)
+        ->run(
         sub ($request, $done, $fail) {
             my @commands = commands($request->{argv});
 
@@ -262,7 +287,7 @@ sub handled ($name, $daemon, %pane) {
         },
         sub ($result) { $value = $result },
         sub ($caught) { $error = $caught }
-    );
+        );
     return {
         sent      => \@sent,
         value     => $value,
@@ -277,14 +302,28 @@ my $ended = handled('terminate_program', '3.7', dead => '1', status => '0');
 T2->is([$ended->{value} ? 1 : 0, $ended->{delivered}],
     [0, 0], 'terminate leaves the PID of a program that ended alone');
 
-# tmux reports -1 for a pane whose respawn failed at fork.
-for my $pid (-1, 0, '', '12x') {
-    my $attempt = handled('terminate_program', '3.7', pid => $pid);
-    T2->ok(
-        scalar(ref($attempt->{error}) eq 'LibTmux::X::Codec' && !@kills),
-        "terminate refuses the pane PID '$pid' and signals nothing"
-    ) or T2->diag("signalled: @{[map { \"@$_\" } @kills]}");
+# From 3.8 tmux reports no process for a closed terminal, -1 for a respawn
+# that failed at fork, and another ID after somebody else's respawn.
+for my $pid ('', -1, 0, '12x', $$ + 1) {
+    my $attempt = handled('terminate_program', '3.8', pid => $pid);
+    T2->is([$attempt->{value} ? 1 : 0, map { $_->[1] } @kills],
+        [1, $$],
+        "terminate signals its own process when the pane reports '$pid'")
+        or T2->diag($attempt->{error} // 'no error');
 }
+my $reused = handled('terminate_program', '3.7',
+    program => handle(started => $handle->{process}{started} - 1));
+T2->is(
+    [$reused->{value}, scalar @kills],
+    [false,            0],
+    'terminate leaves a process that started at another time alone'
+);
+my $unseen =
+    handled('terminate_program', '3.7', program => handle(started => undef));
+T2->ok(
+    scalar(ref($unseen->{error}) eq 'LibTmux::X::Transport' && !@kills),
+    'terminate fails where /proc did not show the program'
+) or T2->diag($unseen->{error} // 'no error');
 $kill_fails = ESRCH;
 my $gone = handled('terminate_program', '3.7');
 T2->is(

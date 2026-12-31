@@ -163,6 +163,19 @@ sub cut_answers ($server, $keep) {
         sub {
             answered(
                 sub ($argv, $send) {
+                    sends($argv, 'respawn-pane') ? cut($send->()) : $send->();
+                },
+                $start
+            );
+        },
+        'Codec',
+        'a start fails when tmux names no process for the program'
+    );
+    T2->is(holders($server), $before, 'and removes the pane it created');
+    failure(
+        sub {
+            answered(
+                sub ($argv, $send) {
                     my $result = $send->();
                     LibTmux::X::Timeout->throw(
                         message    => 'no answer in time',
@@ -271,6 +284,47 @@ sub other_daemons () {
             }
         );
     }
+}
+
+# A program that ignores HUP and has closed its terminal. From 3.8 tmux
+# reports no process ID for its pane.
+sub deaf_program ($server, $file, $version) {
+    my $program = $server->start_program(
+        command => [
+            '/bin/sh',
+            '-c',
+            'trap "" HUP; echo $$ >"$1";'
+                . ' exec sleep 120 >/dev/null 2>&1 </dev/null',
+            'sh',
+            $file
+        ]
+    );
+    my $pid = written($file);
+    eventually(sub { asked($server, $program, '#{pane_pid}') eq '' },
+        'the loss of the process ID')
+        if $server->at_least($version, '3.8');
+    return ($program, $pid);
+}
+
+sub recorded_process ($server, $root, $version) {
+    my $before = holders($server);
+    my ($program, $pid) = deaf_program($server, "$root/quiet-pid", $version);
+    my @kill = (program => $program, signal => 'KILL');
+    T2->is(outcome(sub { $server->terminate_program(@kill) }),
+        true, 'terminate signals a program that closed its terminal');
+    my $signal = outcome(
+        sub {
+            $server->wait_program(program => $program, timeout => 10)
+                ->{signal_name};
+        }
+    );
+    T2->is(
+        [$signal, scalar kill(0, $pid)],
+        ['KILL',  0],
+        'KILL and a wait end a program that ignores HUP'
+    );
+    $server->close_program(program => $program);
+    T2->is(holders($server), $before, 'and its pane is removed');
 }
 
 LibTmuxFixture->run(
@@ -569,6 +623,7 @@ LibTmuxFixture->run(
         kill 'KILL', $pid;
 
         cut_answers($server, $keep);
+        recorded_process($server, $root, $version);
         other_daemons();
     }
 );

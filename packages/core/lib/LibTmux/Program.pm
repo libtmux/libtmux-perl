@@ -32,6 +32,35 @@ sub _exit ($row) {
     return {exit_code => undef, signal => $number, signal_name => $name};
 }
 
+# The state, parent and start time /proc has for a process, or undef. Its name
+# comes first, in parentheses, and can hold any character.
+sub _process ($id) {
+    open my $in, '<', "/proc/$id/stat" or return undef;
+    my $line = do { local $/; <$in> }
+        // return undef;
+    my @field = split ' ', $line =~ s/.*\)//sr;
+    return {state => $field[0], parent => $field[1], started => $field[19]};
+}
+
+# Linux gives the ID of a reaped process to another one, so the start time is
+# kept with it. It is undef for an ID that names no child of the daemon here:
+# the process was reaped, or the daemon is in another PID namespace.
+sub _recorded ($id, $daemon) {
+    my $process = _process($id);
+    return {
+        id      => $id,
+        started => $process && $process->{parent} eq $daemon
+        ? $process->{started}
+        : undef
+    };
+}
+
+sub _running ($recorded) {
+    my $process = _process($recorded->{id}) // return false;
+    return $process->{started} eq $recorded->{started}
+        && $process->{state} !~ /[XxZ]/;
+}
+
 # Keep the last rows and bytes, starting at a row or at least a character.
 sub _screen ($bytes, $lines, $max_bytes) {
     $bytes =~ s/\n+\z/\n/;
