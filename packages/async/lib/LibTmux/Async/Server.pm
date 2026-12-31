@@ -64,10 +64,10 @@ sub _keep ($self, $operation) {
     $future->on_ready(sub { delete $self->{kept}{$id} });
     $operation->run(
         sub ($request, $done, $fail) {
-            my $request_future = $self->{transport}->execute(%$request);
-            $request_future->on_done(sub ($result) { $done->($result) });
-            $request_future->on_fail(sub ($error) { $fail->($error) });
-            $request_future->on_cancel(
+            my $sent = $self->{transport}->execute(%$request);
+            $sent->on_done(sub ($result) { $done->($result) });
+            $sent->on_fail(sub ($error) { $fail->($error) });
+            $sent->on_cancel(
                 sub {
                     $fail->(
                         LibTmux::X::Cancelled->new(

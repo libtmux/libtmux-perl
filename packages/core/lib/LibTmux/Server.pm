@@ -1120,7 +1120,8 @@ sub _operation ($self, $name, $given, %private) {
         require LibTmux::QueryPlan;
         return LibTmux::Operation->value(LibTmux::QueryPlan->new(%args));
     }
-    my $operation = $self->_prepare($name, %args, %private);
+    %args = (%args, %private);
+    my $operation = $self->_prepare($name, %args);
     return $self->_binary_op->then(sub { $operation });
 }
 
