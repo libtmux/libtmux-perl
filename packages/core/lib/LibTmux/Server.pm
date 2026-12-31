@@ -2191,7 +2191,7 @@ pane alone. tmux 3.7 keeps the ID of the last process, which shows it. tmux
 there L</start_program> sets a C<pane-created> hook on the pane, which a
 respawn runs and which takes the place of a global hook of that name for this
 pane. tmux runs no hook for a command that another hook runs
-(L<hooks.c|https://github.com/tmux/tmux/blob/3.8/hooks.c#L245-L248>). So one
+(L<hooks.c|https://github.com/tmux/tmux/blob/3.8/hooks.c#L246-L248>). So one
 case stays open on 3.8: a hook of yours, such as C<pane-died>, respawns the
 pane, and the new process ends before the next read. Its exit is then reported
 as the program's.
@@ -2231,18 +2231,20 @@ The read works while the program runs and after it exits, until
 L</close_program>.
 
 The end of a program's output can be missing when the program exits right
-after writing, and no tmux release that runs a program rules it out. In 1,000
-runs each on a busy host, a program that printed 5,000 lines and exited lost
-the end 9 times on tmux 3.7, 25 times on 3.7c and 18 times on 3.8, and in some
-of those runs nearly all of its output. Where every line matters, have the
-program write to a file. tmux closes the pane's terminal when it collects the program
+after writing, and no tmux release that runs a program rules it out. In two
+counts of 1,000 runs on each of tmux 3.7, 3.7c and 3.8, on a busy host, a
+program that printed 5,000 lines and exited lost the end 9 to 33 times, and in
+some of those runs nearly all of its output. Where every line matters, have
+the program write to a file.
+
+tmux closes the pane's terminal when it collects the program
 (L<server-fn.c|https://github.com/tmux/tmux/blob/3.7/server-fn.c#L325-L334>),
 after it has looked for output still pending there
 (L<window.c|https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384>). tmux
 3.7 is the first release that looks on every pane
 (L<CHANGES|https://github.com/tmux/tmux/blob/3.7/CHANGES?plain=1#L50>);
-before it, the end is often lost, which is why these methods need 3.7. The exit code and signal that L</wait_program>
-reports are exact.
+before it the end is often lost, which is why these methods need 3.7. The exit
+code and signal that L</wait_program> reports are exact.
 
     my $screen = $server->capture_program(program => $program, lines => 50);
 

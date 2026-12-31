@@ -26,8 +26,11 @@ upgrading.
   `run_program`, `poll_program`, `wait_program`, `capture_program`,
   `terminate_program` and `close_program`, and read its exit code or signal.
   These methods need tmux 3.7 or newer and throw `LibTmux::X::Unsupported` on
-  an older daemon. The captured output can, rarely, miss what a program wrote
-  just before it exited; the exit code and signal are exact.
+  an older daemon. The captured output can miss the end of what a program
+  printed when it exits right after, and at times nearly all of it: 9 to 33
+  times in 1,000 runs of a program that printed 5,000 lines, on tmux 3.7, 3.7c
+  and 3.8, and often on releases before 3.7. The exit code and signal are
+  exact.
 - [`capabilities.json`](capabilities.json) records the tmux release each
   optional feature needs. It is generated from the registry the library
   refuses with. `program-argv` names `new_session`, `new_window` and
