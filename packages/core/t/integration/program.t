@@ -25,8 +25,16 @@ LibTmuxFixture->run(
         };
         my $before = $panes->();
 
+        # tmux through 3.6b can drop the last output of a program that exits
+        # at once, so each program whose output is asserted waits until tmux
+        # has drawn it.
+        my @drawn = LibTmuxFixture->drawn;
+        my $drawn = LibTmuxFixture->drawn_code;
+
         my $seven = $server->run_program(
-            command => ['/bin/sh', '-c', 'echo last words; exit 7'],
+            command => [
+                '/bin/sh', '-c', 'echo last words; "$@"; exit 7', 'sh', @drawn
+            ],
             timeout => 10
         );
         T2->note('exit 7: ' . $json->encode($seven));
@@ -84,8 +92,10 @@ LibTmuxFixture->run(
 
         my @literal = ('a b', '$HOME', '', 'semi;', '#{pane_id}', '*', '\\;');
         my $echo    = $server->run_program(
-            command =>
-                [$^X, '-e', 'print map { "[$_]\n" } @ARGV', '--', @literal],
+            command => [
+                $^X,  '-e', 'print map { "[$_]\n" } @ARGV; ' . $drawn,
+                '--', @literal
+            ],
             timeout => 10
         );
         T2->note('argv seen by the program: ' . $json->encode($echo->{output}));
@@ -96,7 +106,7 @@ LibTmuxFixture->run(
         );
         my $single = "$root/one arg;";
         open my $script, '>', $single or die "Write $single: $!";
-        print {$script} "#!/bin/sh\necho \"alone \$#\"\n";
+        print {$script} "#!/bin/sh\necho \"alone \$#\"\n'$^X' -e '$drawn'\n";
         close $script;
         chmod 0700, $single or die "chmod $single: $!";
         my $alone = $server->run_program(command => [$single], timeout => 10);
@@ -108,8 +118,11 @@ LibTmuxFixture->run(
         );
 
         my $placed = $server->run_program(
-            command =>
-                ['/bin/sh', '-c', 'pwd; echo "$LIBTMUX_PROGRAM"; stty size'],
+            command => [
+                '/bin/sh', '-c',
+                'pwd; echo "$LIBTMUX_PROGRAM"; stty size; "$@"',
+                'sh', @drawn
+            ],
             cwd         => $root,
             environment => {LIBTMUX_PROGRAM => 'a b;$x'},
             width       => 100,
@@ -123,7 +136,7 @@ LibTmuxFixture->run(
         );
 
         my $long = $server->start_program(
-            command => [$^X, '-e', 'print "row $_\n" for 1 .. 300'],
+            command => [$^X, '-e', 'print "row $_\n" for 1 .. 300; ' . $drawn],
             session => $keep
         );
         T2->is(

@@ -35,6 +35,27 @@ sub test_tmux ($class = undef) {
     return defined($configured) && $configured =~ /\S/ ? $configured : 'tmux';
 }
 
+# Perl code for a test program to run after its last output and before it
+# exits. tmux through 3.6b can drop what a program wrote just before it
+# exited. tmux answers a cursor position query only after it has drawn
+# everything written before the query, so the program outlives its output.
+# The code holds no single quote, so a shell script can quote it.
+sub drawn_code ($class = undef) {
+    return join ' ', '{', 'use POSIX ();', 'STDOUT->flush;',
+        'my $tty = POSIX::Termios->new;',
+        '$tty->getattr(0);',
+        '$tty->setlflag($tty->getlflag & ~(POSIX::ECHO | POSIX::ICANON));',
+        '$tty->setcc(POSIX::VMIN, 1);',
+        '$tty->setcc(POSIX::VTIME, 0);',
+        '$tty->setattr(0, POSIX::TCSANOW);',
+        'syswrite STDOUT, "\e[6n";',
+        'my $byte = "";',
+        '1 while sysread(STDIN, $byte, 1) && $byte ne "R";', '}';
+}
+
+# The same wait as a command, for a shell program to run as "$@".
+sub drawn ($class = undef) { ($^X, '-e', drawn_code()) }
+
 sub run ($class, $code, %args) {
     my %allowed = map { $_ => true } qw(executable timeout max_output env);
     die 'fixture selectors/configuration cannot be overridden'

@@ -30,8 +30,15 @@ LibTmuxFixture->run(
             }
         };
 
+        # tmux through 3.6b can drop the last output of a program that exits
+        # at once, so each program whose output is asserted waits until tmux
+        # has drawn it.
+        my @drawn = LibTmuxFixture->drawn;
+
         my $run = $async->run_program(
-            command => ['/bin/sh', '-c', 'echo last words; exit 7'],
+            command => [
+                '/bin/sh', '-c', 'echo last words; "$@"; exit 7', 'sh', @drawn
+            ],
             timeout => 10
         );
         $loop->await($run);
@@ -50,7 +57,10 @@ LibTmuxFixture->run(
         # The program ends only when input arrives, so the wait is pending
         # while another operation runs on the same loop.
         my $started = $async->start_program(
-            command => ['/bin/sh', '-c', 'read line; echo "got $line"; exit 3']
+            command => [
+                '/bin/sh', '-c', 'read line; echo "got $line"; "$@"; exit 3',
+                'sh',      @drawn
+            ]
         );
         $loop->await($started);
         my $program = $started->get;
