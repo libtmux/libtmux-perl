@@ -568,7 +568,17 @@ sub _program_op ($self, $program, @tokens) {
 }
 
 sub _start_program_op ($self, %args) {
-    my @command = _pane_command(\%args);
+    _pane_command(\%args);
+
+    # tmux's own exec of a missing program exits with 1 and says nothing, so
+    # one wrapper runs every program and reports a failed exec the same way.
+    my @command = (
+        $^X,
+        '-e',
+'exec {$ARGV[0]} @ARGV or do { print STDERR "$ARGV[0]: $!\n"; exit 127 }',
+        '--',
+        $args{command}->@*
+    );
     LibTmux::X::InvalidArgument->throw(
         message => 'width and height need a new session; omit session')
         if exists($args{session})
@@ -1921,6 +1931,12 @@ then becomes the program, so the pane and the exit evidence outlive a program
 that exits at once. Merged stdout and stderr are rendered by the terminal;
 there is no separate byte stream. Send input to L<LibTmux::Program/pane_id>
 with L</send_text> or L</send_keys>.
+
+A program that cannot be executed does not fail the start. The pane's process
+prints the program name and the system's reason and exits with code 127, as a
+shell reports it, so L</wait_program> returns C<exit_code> 127 and
+L</capture_program> shows why. A program that itself exits with 127 reads the
+same.
 
 The connected daemon must provide the C<program-owned> and C<program-argv>
 capabilities, which start at tmux 3.6. An older daemon throws

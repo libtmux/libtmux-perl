@@ -174,6 +174,25 @@ LibTmuxFixture->run(
             'cwd, environment and geometry reach the program'
         );
 
+        # tmux's own exec of a missing program exits with 1 and prints
+        # nothing. tmux can drop the last output of a program that exits at
+        # once, so the reason is read from the first run that kept it.
+        for my $argv (['/nonexistent/program', 'x'], ['/nonexistent/program']) {
+            my ($missing, $reason);
+            for (1 .. 5) {
+                $missing = $server->run_program(command => $argv);
+                $reason  = $missing->{output};
+                last if length $reason;
+            }
+            T2->is(
+                [$missing->{exit_code}, $reason],
+                [127, "/nonexistent/program: No such file or directory\n"],
+                'a missing program of '
+                    . @$argv
+                    . ' arguments exits with 127 and prints why'
+            );
+        }
+
         my $long = $server->start_program(
             command => [$^X, '-e', 'print "row $_\n" for 1 .. 300; ' . $drawn],
             session => $keep
