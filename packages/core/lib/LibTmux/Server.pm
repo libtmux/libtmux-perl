@@ -536,7 +536,8 @@ sub _supported ($self, $version, @keys) {
 }
 
 # One read names the daemon's release and generation and the pane, so none
-# can change between a check and the answer.
+# can change between a check and the answer that comes with it. capture and
+# close then name the pane again in a second command.
 sub _program_op ($self, $program, @tokens) {
     my @fields = (qw(socket_path pid start_time version pane_id), @tokens);
     return $self->_cmd_op(
