@@ -516,10 +516,10 @@ See L<LibTmux::Server/batch> for arguments, returned value, and completion.
 
 See L<LibTmux::Server/start_program> for arguments, returned value, and completion.
 Cancelling the Future while the program is starting does not stop the tmux
-command in flight: the start reads its answer, removes the pane it had
-created, and sends nothing else. A program that tmux had not been told to run
-by then is never run; one it had been told to run loses its pane as
-L</close_program> describes. L</close> waits for that removal.
+command in flight: the start reads its answer and, instead of running the
+program, removes the pane it had created. A program that tmux had not been
+told to run by then is never run; one it had been told to run loses its pane
+as L</close_program> describes. L</close> waits for that removal.
 
 versionadded: 0.004
 
