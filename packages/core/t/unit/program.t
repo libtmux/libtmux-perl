@@ -36,11 +36,13 @@ sub commands ($argv) {
     return @commands;
 }
 
-# What tmux prints for one command: a row for a format, by field name.
+# What tmux prints for one command: a row for a format, by field name. The field that tells a program by its command is called own.
 sub row ($command, %value) {
     my ($format) = grep { /#\{s/ } @$command;
     return '' unless defined $format && $command->[0] ne 'if-shell';
-    my @names = $format =~ /:(\@?[a-z_]+)\}/g;
+    my @names;
+    push @names, $1 // 'own'
+        while $format =~ /\|:(\@?[a-z_]+)\}|#\{(?:==|m):/g;
     return join("\t", map { $value{$_} // '' } @names) . "\n";
 }
 
@@ -58,8 +60,7 @@ sub result (%fields) {
 
 # A fake tmux: the executable reports one release and the daemon another, or
 # no daemon answers. Every tmux command it is asked to run is recorded. It
-# refuses the guard of the first calls that have one, and reports one process
-# ID for the pane.
+# refuses the guard of the first calls that have one.
 sub start ($binary, $daemon, %args) {
     my $refusals = delete $args{refusals} // 0;
     my %value    = (
@@ -70,9 +71,11 @@ sub start ($binary, $daemon, %args) {
         session_id  => '$0',
         window_id   => '@0',
         pane_id     => '%0',
-        pane_pid    => delete $args{pane_pid} // 789,
-        pane_tty    => '/dev/pts/1'
+        pane_pid    => 789,
+        pane_tty    => '/dev/pts/1',
+        own         => 1
     );
+    $value{'@libtmux_program'} = delete $args{receipt} // '790 true .';
     my (@sent, $value, $error);
     my $fake = LibTmux::Server->new(
         executable  => '/missing-libtmux-test',
@@ -147,21 +150,14 @@ my @started = (
     'display-message', 'if-shell',
     'set-option',      'set-option',
     'clear-history',   'respawn-pane',
-    'display-message'
+    'set-option',      'if-shell',
+    'if-shell',        'display-message'
 );
-T2->is(
-    $supported->{sent},
-    [@started, ('display-message') x 2],
-    'retention is set on the placeholder before the program replaces it'
-);
-T2->is(
-    start('3.8', '3.8')->{sent},
-    [@started, 'set-hook', ('display-message') x 2],
-    'a daemon that runs hooks for a respawn gets one after the program is run'
-);
+T2->is($supported->{sent}, \@started,
+    'retention is set on the placeholder before the program replaces it');
 T2->is(
     start('3.8', '3.7', refusals => 1)->{sent},
-    [@started[0 .. 3], @started[1 .. 10], ('display-message') x 2],
+    [@started[0 .. 3], @started[1 .. $#started]],
     'a refused call is sent again after another read'
 );
 my $never = start('3.8', '3.7', refusals => 99);
@@ -169,11 +165,11 @@ T2->ok(blessed($never->{error}) && $never->{error}->isa('LibTmux::X::Codec'),
     'a call that tmux keeps refusing fails')
     or T2->diag($never->{error} // 'no error');
 
-for my $pid (-1, 0, '12x') {
-    my $error = start('3.8', '3.7', pane_pid => $pid)->{error};
+for my $receipt ('-1 true .', '0 true .', '12x true .', ' true .', '790 tr') {
+    my $error = start('3.8', '3.7', receipt => $receipt)->{error};
     T2->ok(
         blessed($error) && $error->isa('LibTmux::X::Codec'),
-        "a start refuses '$pid' as the process ID of its program"
+        "a start refuses '$receipt' as the record of its program"
     ) or T2->diag($error // 'no error');
 }
 T2->is(start('3.8', undef)->{sent}[2],
@@ -243,6 +239,7 @@ sub handle (%process) {
         server_id  => '/owned',
         generation => '123/456',
         pane_id    => '%0',
+        own        => '#{==:own,own}',
         process    => {
             id      => $$,
             started => LibTmux::Program::_process($$)->{started},
@@ -266,6 +263,7 @@ sub handled ($name, $daemon, %pane) {
         pane_id          => '%0',
         pane_pid         => $pane{pid}    // $$,
         pane_tty         => $pane{tty}    // '/dev/pts/1',
+        own              => $pane{own}    // 1,
         pane_dead        => $pane{dead}   // '0',
         pane_dead_status => $pane{status} // ''
     );
@@ -334,6 +332,7 @@ for my $case (
         pid     => '',
         program => $gone_before
     ],
+    ['whose pane shows another command', 1, '3.8', own     => 0, pid => ''],
     ['that closed its terminal',         0, '3.8', pid     => ''],
     ['whose terminal another one holds', 0, '3.8', program => $gone_before]
     )

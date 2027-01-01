@@ -102,8 +102,6 @@ sub cut_answers ($server, $keep) {
         );
     }
 
-    # The command that starts the program is sent once, so its answer is left
-    # whole here.
     for my $hook (false, true) {
         $server->cmd('set-hook', '-g',
             'after-display-message', 'run-shell "exit 1"')
@@ -112,9 +110,8 @@ sub cut_answers ($server, $keep) {
         my $exit = answered(
             sub ($argv, $send) {
                 my $result = $send->();
-                return $asked{"@$argv"}++ % 2 || sends($argv, 'respawn-pane')
-                    ? $result
-                    : cut($result);
+                my $same   = "@$argv" =~ s/libtmux-[-0-9]+/mark/gr;
+                return $asked{$same}++ % 2 ? $result : cut($result);
             },
             sub {
                 outcome(sub { $server->run_program(@exits)->{exit_code} });
@@ -129,39 +126,51 @@ sub cut_answers ($server, $keep) {
         );
     }
 
-    my $start =
-        sub { $server->start_program(command => ['/bin/sleep', '120']) };
-    failure(
-        sub {
-            answered(
-                sub ($argv, $send) {
-                    sends($argv, 'respawn-pane') ? cut($send->()) : $send->();
-                },
-                $start
-            );
-        },
-        'Codec',
-        'a start fails when tmux names no process for the program'
-    );
-    T2->is(holders($server), $before, 'and removes the pane it created');
-    failure(
-        sub {
-            answered(
-                sub ($argv, $send) {
-                    my $result = $send->();
-                    LibTmux::X::Timeout->throw(
-                        message    => 'no answer in time',
-                        dispatched => true
-                    ) if sends($argv, 'new-session');
-                    return $result;
-                },
-                $start
-            );
-        },
-        'Timeout',
-        'a start reports that tmux did not answer in time'
-    );
-    T2->is(holders($server), $before, 'and removes the pane tmux had created');
+    # tmux cuts off what it records about the program it has started.
+    my $record = '#{pane_pid} #{pane_start_command} .';
+    my $cut    = 0;
+    {
+        no warnings 'redefine';
+        my $send = \&LibTmux::Transport::run;
+        local *LibTmux::Transport::run = sub ($class, %request) {
+            my @argv = $request{argv}->@*;
+            $cut += s/\A\Q$record\E\z/#{pane_pid} / for @argv;
+            return $class->$send(%request, argv => \@argv);
+        };
+        my $exit =
+            outcome(sub { $server->run_program(@exits)->{exit_code} });
+        T2->is(
+            [$cut, $exit, holders($server)],
+            [1,    7,     $before],
+            'a record of the program that was cut off is made again'
+        );
+    }
+
+    # tmux did what the call says and its answer did not arrive in time.
+    for my $last ('new-session', 'respawn-pane') {
+        failure(
+            sub {
+                answered(
+                    sub ($argv, $send) {
+                        my $result = $send->();
+                        LibTmux::X::Timeout->throw(
+                            message    => 'no answer in time',
+                            dispatched => true
+                        ) if sends($argv, $last);
+                        return $result;
+                    },
+                    sub {
+                        $server->start_program(
+                            command => ['/bin/sleep', '120']);
+                    }
+                );
+            },
+            'Timeout',
+            "a start reports that the answer to $last did not arrive"
+        );
+        T2->is(holders($server), $before,
+            'and removes the pane tmux had created');
+    }
 }
 
 # The user's hooks run in the calls that set them off. One can print into the
@@ -175,12 +184,15 @@ sub user_hooks ($server, $keep) {
             'run-shell "exit 1"',
             @new,
             map { "after-$_" }
-                qw(set-option set-hook display-message kill-pane capture-pane)
+                qw(set-option display-message kill-pane capture-pane)
         ],
         prints => ['run-shell "echo hook"', @new, 'after-display-message'],
 
         # Comes between the program and the answers that follow it.
-        waits => ['run-shell "sleep 0.2"', 'after-set-hook']
+        waits => [
+            'run-shell "sleep 0.05"', 'after-set-option',
+            'after-display-message'
+        ]
     );
     for my $does (sort keys %case) {
         my ($body, @hooks) = $case{$does}->@*;
@@ -345,8 +357,10 @@ sub other_daemons () {
                     command => ['/bin/sleep', '120']
                 );
                 my $program =
-                    $server->start_program(command => ['/bin/sleep', '120'])
-                    if $command ne 'respawn-pane';
+                      $command eq 'respawn-pane' ? undef
+                    : $command eq 'new-window'
+                    ? $server->snapshot->sessions->first
+                    : $server->start_program(command => ['/bin/sleep', '120']);
                 my $others = other_daemon(
                     $server, $root, $command,
                     sub {
@@ -455,8 +469,6 @@ sub respawned ($server, $root, $version) {
         $server->cmd('respawn-pane', '-k', '-E', '-t', $emptied->pane_id);
         $refused->($emptied, 'is an empty pane');
 
-        # tmux runs no hook for what a pane-died hook does, so nothing marks
-        # the panes that one empties.
         my $hooked = sub ($program, $dies) {
             $server->cmd('set-option', '-g', '@emptied', '0');
             $server->cmd('set-hook', '-g', 'pane-died',
@@ -482,6 +494,17 @@ sub respawned ($server, $root, $version) {
             kill 'KILL', $pid;
         }
     }
+
+    # A hook of the user's keeps tmux from running any other hook for now.
+    my $queued = $server->start_program(@$exits);
+    $server->wait_program(program => $queued, timeout => 10);
+    $server->cmd('set-hook', '-g', 'window-renamed', 'run-shell "sleep 2"');
+    $server->cmd('rename-window', '-t', $queued->pane_id, 'renamed');
+    $other->($queued, '/bin/sh', '-c', 'exit 42');
+    eventually(sub { asked($server, $queued, '#{pane_dead_status}') eq '42' },
+        'the exit of the replacement');
+    $refused->($queued, 'exited while a hook runs');
+    $server->cmd('set-hook', '-gu', 'window-renamed');
 
     my ($program, $pid) = deaf_program($server, "$root/replaced", $version);
     $other->($program, '/bin/sleep', '120');

@@ -221,14 +221,15 @@ sub _again ($reply, $left) {
     return false;
 }
 
+# A field is the name of a tmux variable, or a format of its own.
+sub _format (@fields) {
+    return join "\t", map { /#/ ? $_ : LibTmux::Codec->format($_) } @fields;
+}
+
 sub _record_op ($self, $target, $fields, $left = $ATTEMPTS) {
     return $self->_reply_op(
         $self->_cmd_op(
-            [
-                'display-message', '-p',
-                '-t',              $target,
-                LibTmux::Codec->format(@$fields)
-            ]
+            ['display-message', '-p', '-t', $target, _format(@$fields)]
         )
     )->then(
         sub ($reply) {
@@ -627,14 +628,11 @@ sub _supported ($self, $version, @keys) {
 
 # One read names the daemon's release and generation, the pane and the process
 # in it, so none can change between a check and the answer that comes with it.
-# From 3.8 tmux names no process once the program's terminal is closed; there
-# the hook set at the start tells whether the pane was respawned.
-# https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585
-sub _program_op ($self, $program, @tokens) {
+sub _program_op ($self, $program, $any_release = false) {
+    my $own    = $program->{own};
     my @fields = (
         qw(socket_path pid start_time version pane_id pane_pid pane_tty),
-        qw(@libtmux_respawned pane_dead),
-        @tokens, 'pid'
+        $own, qw(pane_dead pane_dead_status pane_dead_signal pid)
     );
 
     # tmux learns how a process ended as it reaps it. So a pane that held one
@@ -643,7 +641,8 @@ sub _program_op ($self, $program, @tokens) {
     my $gone = LibTmux::Program::_reaped($program->{process});
     return $self->_record_op($program->pane_id, \@fields)->then(
         sub ($row) {
-            $self->_supported($row->{version}, 'program_owned');
+            $self->_supported($row->{version}, 'program_owned')
+                unless $any_release;
             LibTmux::X::StaleReference->throw(
                 message => 'program belongs to another server generation')
                 unless $row->{socket_path} eq $program->server_id
@@ -653,20 +652,24 @@ sub _program_op ($self, $program, @tokens) {
             LibTmux::X::NoSuchTarget->throw(
                 message => 'program pane no longer exists')
                 unless $row->{pane_id} eq $program->pane_id;
-            $row->{respawned} = _respawned($row, $program->{process}{id} // '')
+            $row->{respawned} = _respawned($row, $own, $program->{process}{id})
                 || $gone && !length $row->{pane_pid} && !$row->{pane_dead};
             return $row;
         }
     );
 }
 
+# tmux keeps the command a pane was last started with. From 3.8 it names no
+# process once the program's terminal is closed, so there a respawn with the
+# same command does not show.
+# https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585
+#
 # From 3.8a a pane emptied with respawn-pane -E has no terminal; a program that
 # closed its own leaves the name.
 # https://github.com/tmux/tmux/blob/3.8a/spawn.c#L458-L466
-sub _respawned ($row, $id) {
-    return true unless length $row->{pane_tty};
-    return $row->{pane_pid} ne $id if length $row->{pane_pid};
-    return length $row->{'@libtmux_respawned'};
+sub _respawned ($row, $own, $id) {
+    return true unless $row->{$own} && length $row->{pane_tty};
+    return length $row->{pane_pid}  && $row->{pane_pid} ne $id;
 }
 
 sub _own_row ($row) {
@@ -678,7 +681,7 @@ sub _own_row ($row) {
 }
 
 # What tells one holder of a pane from the next.
-my @HOLDER = qw(start_time pane_pid pane_tty @libtmux_respawned);
+my @HOLDER = qw(pid start_time pane_pid pane_tty);
 
 # tmux has no such command: a call that reaches it fails there, before the
 # commands that follow.
@@ -687,7 +690,7 @@ my $REFUSAL = 'libtmux-refused';
 # The first command of a call whose others may act only on what an earlier
 # read saw. The comparison alone would pass when tmux cuts both sides off.
 sub _guard ($target, $row, @fields) {
-    my $seen = join '/', map { "#{$_}" } @fields;
+    my $seen = join '/', map { /#/ ? $_ : "#{$_}" } @fields;
     my $held = join '/', $row->@{@fields};
     return [
         'if-shell', '-F',
@@ -714,14 +717,18 @@ sub _guarded_op ($self, $build, $left = $ATTEMPTS) {
 }
 
 # Act on the program's pane only while the program holds it.
-sub _held_op ($self, $program, $commands) {
+sub _held_op ($self, $program, $commands, $any_release = false) {
     return $self->_guarded_op(
         sub {
-            $self->_program_op($program)->then(\&_own_row)->then(
+            $self->_program_op($program, $any_release)->then(\&_own_row)->then(
                 sub ($row) {
                     $self->_chain_op(
-                        _guard($program->pane_id, $row, 'pid', @HOLDER),
-                        $commands->());
+                        _guard(
+                            $program->pane_id, $row,
+                            @HOLDER,           $program->{own}
+                        ),
+                        $commands->()
+                    );
                 }
             );
         }
@@ -796,7 +803,7 @@ sub _marked_op ($self, $mark, $left = $ATTEMPTS) {
             my $cut = false;
             for my $line (split /^/, $reply->{text}) {
                 my $row = _whole($line, @fields);
-                return $row
+                return _placeholder($row, $mark)
                     if $row && $row->{pane_start_command} =~ / \Q$mark\E\z/;
                 $cut ||= !$row;
             }
@@ -808,9 +815,13 @@ sub _marked_op ($self, $mark, $left = $ATTEMPTS) {
     );
 }
 
-# Create a pane around a placeholder, a shell that waits, and return its row.
+# A word that nothing else in tmux bears.
+sub _mark () { return join '-', 'libtmux', $$, int(time), int rand 2**32 }
+
+# Create a pane around a placeholder, a shell that waits, and return a handle
+# on that.
 sub _place_op ($self, $args, $stop) {
-    my $mark   = join '-', 'libtmux', $$, time, int rand 2**32;
+    my $mark   = _mark();
     my @fields = (@PLACED, 'pid');
     my @create = ('-d', '-P', '-F', LibTmux::Codec->format(@fields));
     my @wait   = ('--', '/bin/sh', '-c', 'read -r line', $mark);
@@ -864,7 +875,7 @@ sub _place_op ($self, $args, $stop) {
     return $self->_reply_op($create)->then(
         sub ($reply) {
             my $row = _first_whole($reply->{text}, @fields);
-            return $row if $row;
+            return _placeholder($row, $mark) if $row;
             return $self->_marked_op($mark)
                 ->catch(sub ($error) { die $reply->{error} // $error });
         }
@@ -879,44 +890,53 @@ sub _place_op ($self, $args, $stop) {
                 qw(Timeout OutputLimit Transport);
             my $fail = sub { die $error };
             return $self->_marked_op($mark)
-                ->then(sub ($row) { $self->_undo_op($row, $error) })
+                ->then(sub ($holder) { $self->_undo_op($holder, $error) })
                 ->catch($fail);
         }
     );
 }
 
-sub _placed_program ($row, $process) {
+# The option that keeps what tmux started in the pane: the process ID and the
+# command. The full stop shows that tmux had time for all of it.
+my $RECEIPT = '@libtmux_program';
+my $STARTED = '#{pane_pid} #{pane_start_command} .';
+
+sub _placeholder ($row, $mark) {
     return LibTmux::Program->_new(
         server_id  => $row->{socket_path},
         generation => "$row->{pid}/$row->{start_time}",
-        process    => $process,
+        daemon     => $row->{pid},
+        own        => "#{m:* $mark,#{pane_start_command}}",
+        process    => LibTmux::Program::_recorded($row->@{qw(pane_pid pid)}),
         map { $_ => $row->{$_} } qw(session_id window_id pane_id)
     );
 }
 
-# Remove the pane a failed start created, on any release, and report why the
-# start failed. The ID is that of the program, once tmux has named it.
-sub _undo_op ($self, $placed, $error, $id = undef) {
-    my $fail = sub { die $error };
+# The handle on the program that took the place of the placeholder, or undef
+# when tmux has not recorded one.
+sub _became ($holder, $row) {
+    my ($id) = $row->{$RECEIPT} =~ /\A([1-9][0-9]*) .* \.\z/s or return undef;
+    my $process = LibTmux::Program::_recorded($id, $holder->{daemon});
 
-    # Another daemon answers now, or somebody else respawned the pane.
-    $fail->() if blessed($error) && $error->isa('LibTmux::X::StaleReference');
-    my $pane = $placed->{pane_id};
-    my @held = (@HOLDER, 'pid');
-    return $self->_guarded_op(
-        sub {
-            $self->_record_op($pane, \@held)->then(
-                sub ($row) {
-                    $fail->()
-                        if (grep { $row->{$_} ne $placed->{$_} }
-                        qw(pid start_time))
-                        || defined($id) && _respawned($row, $id);
-                    $self->_chain_op(
-                        _guard($pane, $row, @held),
-                        ['kill-pane', '-t', $pane]
-                    );
-                }
-            );
+    # /proc showed the placeholder, so a program it does not show has ended.
+    $process->{started} //= '' if defined $holder->{process}{started};
+    return LibTmux::Program->_new(
+        %$holder,
+        process => $process,
+        own     => "#{==:#{$RECEIPT},$id #{pane_start_command} .}"
+    );
+}
+
+# Remove the pane a failed start created, on any release, and report why the
+# start failed. Somebody else's process in it stays, and so does a pane of
+# another daemon that answers now.
+sub _undo_op ($self, $holder, $error) {
+    my $fail = sub { die $error };
+    my $pane = $holder->pane_id;
+    return $self->_record_op($pane, [$RECEIPT, 'pid'])->then(
+        sub ($row) {
+            $self->_held_op(_became($holder, $row) // $holder,
+                sub { ['kill-pane', '-t', $pane] }, true);
         }
     )->then($fail)->catch($fail);
 }
@@ -938,8 +958,8 @@ sub _start_program_op ($self, %args) {
             if $gone->();
     };
     return $self->_place_op(\%args, $stop)->then(
-        sub ($placed) {
-            my $pane = $placed->{pane_id};
+        sub ($holder) {
+            my $pane = $holder->pane_id;
 
             # The placeholder does not exit, so retention is on before the
             # program runs and a program that exits at once is still kept.
@@ -954,52 +974,43 @@ sub _start_program_op ($self, %args) {
             push @run, ['clear-history', '-t', $pane];
             push @run, ['respawn-pane', '-k', '-t', $pane, @command];
 
-            # Each answer has 100 ms of its own. The first comes before any
-            # other command: a hook of the user's can make tmux wait after
-            # one, and 3.8 forgets the process of a program that ends then.
-            my @process = qw(pane_pid pid);
-            my $ask     = [
-                'display-message', '-p',
-                '-t',              $pane,
-                LibTmux::Codec->format(@process)
-            ];
-            push @run, $ask;
-
-            # From 3.8 a respawn runs this hook. It is set after the
-            # program's own respawn, so it marks the next one.
+            # One command records both the process and its command: a hook of
+            # the user's can make tmux wait after any, and meanwhile the
+            # program can end, which hides its ID from 3.8, or the pane can be
+            # respawned. Where the record was cut off it is made again.
             push @run,
+                ['set-option', '-p', '-F', '-t', $pane, $RECEIPT, $STARTED];
+            push @run,
+                (
                 [
-                'set-hook',     '-p', '-t', $pane,
-                'pane-created', 'set-option -p @libtmux_respawned 1'
+                    'if-shell',
+                    '-F',
+                    '-t',
+                    $pane,
+                    "#{?#{m:* .,#{$RECEIPT}},,#{pid}}",
+                    "set-option -p -F -t '$pane' $RECEIPT '$STARTED'"
                 ]
-                if $self->at_least($placed->{version}, '3.8');
-            push @run, ($ask) x 2;
-            my $waits =
-                LibTmux::Program::_recorded($placed->@{qw(pane_pid pid)});
-            my $holder = _placed_program($placed, $waits);
-            my $id;
+                ) x 2;
+            my @fields = ($RECEIPT, 'pid');
+            push @run, ['display-message', '-p', '-t', $pane, _format(@fields)];
             return $self->_reply_op(
                 $self->_held_op($holder, sub { $stop->(); @run }))->then(
                 sub ($reply) {
-
-                    # tmux answers only after it has run the program.
-                    my $row = _first_whole($reply->{text}, @process);
-                    die $reply->{error} if !$row && $reply->{error};
+                    my $row = _first_whole($reply->{text}, @fields);
+                    die $reply->{error}
+                        if $reply->{error} && !length $reply->{text};
+                    return $row // $self->_record_op($pane, \@fields);
+                }
+                )->then(
+                sub ($row) {
+                    my $program = _became($holder, $row);
                     LibTmux::X::Codec->throw(message =>
                             'tmux gave no process ID for the program it started'
-                    ) unless $row && $row->{pane_pid} =~ /\A[1-9][0-9]*\z/;
-                    $id = $row->{pane_pid};
+                    ) unless $program;
                     $stop->();
-                    my $process =
-                        LibTmux::Program::_recorded($id, $placed->{pid});
-
-                    # /proc showed the placeholder, so a program it does not
-                    # show has ended.
-                    $process->{started} //= '' if defined $waits->{started};
-                    return _placed_program($placed, $process);
+                    return $program;
                 }
-                )
-                ->catch(sub ($error) { $self->_undo_op($placed, $error, $id) });
+                )->catch(sub ($error) { $self->_undo_op($holder, $error) });
         }
     );
 }
@@ -1289,8 +1300,7 @@ sub _prepare ($self, $name, %args) {
     }
     if ($name eq 'start_program') { return $self->_start_program_op(%args) }
     if ($name eq 'poll_program') {
-        return $self->_program_op($args{program},
-            qw(pane_dead_status pane_dead_signal))
+        return $self->_program_op($args{program})
             ->then(\&_own_row)
             ->then(\&LibTmux::Program::_exit);
     }
@@ -1308,8 +1318,7 @@ sub _prepare ($self, $name, %args) {
             message => 'signal must be a signal name such as TERM')
             unless $signal && defined $known;
         my $process = $args{program}->{process};
-        return $self->_program_op($args{program},
-            qw(pane_dead_status pane_dead_signal))->then(
+        return $self->_program_op($args{program})->then(
             sub ($row) {
                 return false
                     if !$row->{respawned} && LibTmux::Program::_exit($row);
@@ -1322,7 +1331,7 @@ sub _prepare ($self, $name, %args) {
                 LibTmux::X::Transport->throw(message =>
                         "signal $known to process $process->{id} failed: $!");
             }
-            );
+        );
     }
     if ($name eq 'close_program') {
         my $pane = $args{program}->pane_id;
@@ -2320,18 +2329,15 @@ L<LibTmux::Program>, and the pane is left as it was.
 A pane in which somebody else ran C<respawn-pane> holds another process, whose
 exit is not the program's, or none after C<respawn-pane -E>. This method,
 L</wait_program>, L</capture_program> and L</close_program> then throw
-L<LibTmux::X/StaleReference> and leave the pane alone. tmux 3.7 keeps the ID of
-the last process, which shows it. From 3.8 tmux forgets the ID when the process
-ends (L<format.c|https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585>),
-so there L</start_program> sets a C<pane-created> hook on the pane, which a
-respawn runs and which takes the place of a global hook of that name for this
-pane. tmux runs no hook for what a hook such as C<pane-died> does
-(L<hooks.c|https://github.com/tmux/tmux/blob/3.8/hooks.c#L246-L248>). When one
-of yours respawns the pane, the new process is noticed while it runs; if it
-ends before the next read, its exit is reported as the program's. When one
-empties the pane, that is noticed too, except on 3.8 itself while the program
-runs: the pane then still passes for the program's, and the end reported is
-the program's own.
+L<LibTmux::X/StaleReference> and leave the pane alone. They compare the command
+and the process ID of the pane with those of the program. From 3.8 tmux forgets
+the ID when the process ends
+(L<format.c|https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585>), so a
+respawn with the program's own command, or with none, is noticed there only
+while the new process runs; after that its exit and output are reported as the
+program's, and L</close_program> removes the pane. On 3.8 itself a pane emptied
+while the program runs still passes for the program's too, and the end reported
+is the program's own.
 
     my $exit = $server->poll_program(program => $program);
 

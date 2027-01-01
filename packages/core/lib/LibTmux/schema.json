@@ -75,6 +75,7 @@
         {
           "command": "set-option",
           "flags": [
+            "-F",
             "-p",
             "-t"
           ]
@@ -105,13 +106,6 @@
         {
           "command": "clear-history",
           "flags": [
-            "-t"
-          ]
-        },
-        {
-          "command": "set-hook",
-          "flags": [
-            "-p",
             "-t"
           ]
         },

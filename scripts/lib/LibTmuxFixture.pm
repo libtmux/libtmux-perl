@@ -68,7 +68,8 @@ sub program_calls ($class, $server) {
     my $handle = LibTmux::Program->_new(
         server_id  => $pane[0],
         generation => $pane[1],
-        pane_id    => $pane[2]
+        pane_id    => $pane[2],
+        own        => '#{==:1,1}'
     );
     my @program = (command => ['/bin/sh', '-c', 'exit 7']);
     my @handle  = (program => $handle);
