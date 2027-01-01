@@ -1772,42 +1772,93 @@ sub delete_buffer ($self, %args) {
     $self->_run($self->operation('delete_buffer', %args));
 }
 
+# The caller's handler for each signal that has one, as code.
+sub _handlers () {
+    my %handler;
+    for my $name (keys %SIG) {
+        my $handler = $SIG{$name} // '';
+        next if $name =~ /\A__/ || $handler =~ /\A(?:DEFAULT|IGNORE|)\z/;
+        my ($number) = LibTmux::Program::_signal($name);
+        next if (LibTmux::Program::_signal($number))[1] ne $name;
+        no strict 'refs';
+        $handler = \&{$handler =~ /::/ ? $handler : "main::$handler"}
+            unless ref $handler;
+        $handler{$name} = {number => $number, code => $handler};
+    }
+    return \%handler;
+}
+
+# Run code while signals are blocked. Perl calls the handler of one that came
+# before as it runs, so that can die, and has to leave the mask as it was.
+sub _blocked ($signals, $code) {
+    my $old = POSIX::SigSet->new;
+    POSIX::sigprocmask(POSIX::SIG_BLOCK(), POSIX::SigSet->new, $old);
+    my ($failed, $error);
+    try {
+        POSIX::sigprocmask(POSIX::SIG_BLOCK(), $signals);
+        $code->();
+    }
+    catch ($caught) { $failed = true; $error = $caught }
+    POSIX::sigprocmask(POSIX::SIG_SETMASK(), $old);
+    die $error if $failed;
+}
+
 # Run code with the caller's signal handlers held back, and pass it a function
 # that lets them run. One that dies while tmux creates or removes a pane would
-# leave a pane that nobody can name. A signal that was held is sent again.
+# leave a pane that nobody can name. One handler stands in for all of them
+# until the end: Perl runs handlers also while it sets another one, so changing
+# them in between would let a second signal through. A signal that was still
+# held at the end is sent again.
 sub _hold ($code) {
-    my @names = grep {
-               !/\A__/
-            && length($SIG{$_} // '')
-            && $SIG{$_} !~ /\A(?:DEFAULT|IGNORE)\z/
-    } keys %SIG;
-    my %caller;
-    @caller{@names} = @SIG{@names};
-
-    # An assignment to %SIG drops the flags that sigaction set.
-    my @actions = map {
-        my ($number) = LibTmux::Program::_signal($_);
-        my $action = POSIX::SigAction->new;
-        POSIX::sigaction($number, undef, $action);
-        [$number, $action]
-    } @names;
+    my $handlers = _handlers();
+    my $signals =
+        POSIX::SigSet->new(map { $_->{number} } values %$handlers);
+    my $open = false;
     my %held;
-    my $send = sub {
-        for my $name (keys %held) { delete $held{$name}; kill $name, $$ }
+    my $answer = sub ($name, @more) {
+        if (!$open) { $held{$name} = true; return }
+        try { $handlers->{$name}{code}->($name, @more) }
+        catch ($error) { $open = false; die $error }
     };
-    my $let = sub ($open = sub { }) {
-        local @SIG{@names} = @caller{@names};
-        $send->();
-        return $open->();
+    my $let = sub ($run = sub { }) {
+        my $value;
+        try {
+            $open = true;
+            for my $name (keys %held) { delete $held{$name}; $answer->($name) }
+            $value = $run->();
+        }
+        catch ($error) { $open = false; die $error }
+        $open = false;
+        return $value;
     };
+    _blocked(
+        $signals,
+        sub {
+            for my $handler (values %$handlers) {
+                my $action = POSIX::SigAction->new($answer);
+                $action->safe(1);
+                $handler->{action} = POSIX::SigAction->new;
+                POSIX::sigaction($handler->{number}, $action,
+                    $handler->{action});
+            }
+        }
+    );
     my ($value, $error, $failed);
-    {
-        local @SIG{@names} = (sub ($name) { $held{$name} = true }) x @names;
-        try { $value = $code->($let) }
-        catch ($caught) { $failed = true; $error = $caught }
-    }
-    POSIX::sigaction(@$_) for @actions;
-    $send->();
+    try { $value = $code->($let) }
+    catch ($caught) { $failed = true; $error = $caught }
+    _blocked(
+        $signals,
+        sub {
+            for my $name (keys %$handlers) {
+
+                # A handler of the caller's can have set another one.
+                my $now = $SIG{$name};
+                POSIX::sigaction($handlers->{$name}->@{qw(number action)})
+                    if ref $now && $now == $answer;
+            }
+            kill $_, $$ for keys %held;
+        }
+    );
     die $error if $failed;
     return $value;
 }

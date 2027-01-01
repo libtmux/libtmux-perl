@@ -497,6 +497,36 @@ T2->is(
     );
 }
 
+# The signal comes again while its handler runs, so Perl has it ready when that
+# handler dies.
+{
+    my ($step, @steps) = ('let run');
+    local $SIG{USR1} = sub ($name) {
+        push @steps, $step;
+        kill $name => $$ if @steps == 1;
+        die "interrupted\n";
+    };
+    my $handler = $SIG{USR1};
+    my @errors;
+    try {
+        LibTmux::Server::_hold(
+            sub ($let) {
+                try {
+                    $let->(sub { kill USR1 => $$ })
+                }
+                catch ($error) { push @errors, $error }
+                $step = 'pane removed';
+            }
+        );
+    }
+    catch ($error) { push @errors, $error }
+    T2->is(
+        [\@steps,                     \@errors, $SIG{USR1} == $handler],
+        [['let run', 'pane removed'], [("interrupted\n") x 2], true],
+        'a signal that comes as a handler dies waits for the removal'
+    );
+}
+
 # A capture with the rows tmux keeps above the screen, its limit, whether the
 # alternate screen shows, and what differs from a pane of tmux 3.7 that stayed
 # as it was.
