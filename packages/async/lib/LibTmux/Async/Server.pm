@@ -177,14 +177,31 @@ sub start_program ($self, %args) {
     my $id = ++$self->{next_id};
     $self->{operations}{$id} = $caller;
     $caller->on_ready(sub { delete $self->{operations}{$id} });
+    my $program;
+    $caller->on_cancel(sub { $self->_remove($program) if $program });
     $self->_keep($operation)->on_ready(
         sub ($work) {
-            return if $caller->is_ready;
-            if   ($work->is_done) { $caller->done($work->get) }
-            else                  { $caller->fail(scalar $work->failure) }
+            return                if $caller->is_ready;
+            $program = $work->get if $work->is_done;
+
+            # Not from inside the start, which would take an exception in a
+            # callback of the caller's for its own and remove the pane.
+            $self->{loop}->later(
+                sub {
+                    return if $caller->is_ready;
+                    if   ($program) { $caller->done($program) }
+                    else            { $caller->fail(scalar $work->failure) }
+                }
+            );
         }
     );
     return $caller;
+}
+
+# Kept, so a facade that is closing still removes the pane.
+sub _remove ($self, $program) {
+    return $self->_keep(
+        $self->{core}->operation('close_program', program => $program), true);
 }
 
 sub poll_program ($self, %args) {
@@ -281,15 +298,6 @@ sub run_program ($self, %args) {
                 grep { exists $args{$_} } qw(lines max_bytes);
             my $program;
 
-            # Kept, so a facade that is closing still removes the pane.
-            my $close = sub {
-                $self->_keep(
-                    $self->{core}
-                        ->operation('close_program', program => $program),
-                    true
-                );
-            };
-
             # The start is the run's one place in the queue.
             my $run = $self->start_program(%args)->then(
                 sub ($started) {
@@ -316,7 +324,7 @@ sub run_program ($self, %args) {
                     return $work unless $program;
 
                     # The first failure is the one reported.
-                    $close->()->followed_by(
+                    $self->_remove($program)->followed_by(
                         sub ($closed) {
                             $work->is_failed || $closed->is_done
                                 ? $work
@@ -325,7 +333,7 @@ sub run_program ($self, %args) {
                     );
                 }
             );
-            $run->on_cancel(sub { $close->() if $program });
+            $run->on_cancel(sub { $self->_remove($program) if $program });
             return $run;
         }
     );
@@ -557,6 +565,8 @@ command in flight: the start reads its answer and, instead of running the
 program, removes the pane it had created. A program that tmux had not been
 told to run by then is never run; one it had been told to run loses its pane
 as L</close_program> describes. L</close> waits for that removal.
+An exception from a callback on the Future reaches the loop, and the program
+runs on.
 
 versionadded: 0.004
 

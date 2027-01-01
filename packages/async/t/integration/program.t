@@ -116,6 +116,29 @@ LibTmuxFixture->run(
         );
         $loop->await($async->close_program(program => $program));
 
+        # What the caller's own code throws is not a failed start.
+        for my $when (qw(on_done on_ready)) {
+            my $risky = $async->start_program(command => ['/bin/sleep', '120']);
+            $risky->$when(sub { die "the caller's own error\n" });
+            my $thrown = '';
+            for (1 .. 200) {
+                try { $loop->loop_once(0.05) }
+                catch ($error) { $thrown .= $error }
+                last if $risky->is_ready;
+            }
+            $loop->await($loop->delay_future(after => 0.3));
+            T2->is(
+                $thrown,
+                "the caller's own error\n",
+                "the loop throws what an $when callback of a start throws"
+            );
+            my $kept = $async->poll_program(program => $risky->get);
+            $loop->await($kept);
+            T2->is([$kept->failure, $kept->is_done && $kept->get],
+                [undef], 'and the program it started runs on');
+            $loop->await($async->close_program(program => $risky->get));
+        }
+
         # A child of the program holds its terminal when it has ended.
         my $left = $async->run_program(
             command => [
@@ -219,6 +242,21 @@ LibTmuxFixture->run(
             'cancelling a start removes the pane it had created');
         T2->ok(!-e "$root/early",
             'a start cancelled before the program ran never runs it');
+
+        # The start is done and its caller has not been told yet.
+        my $untold = $async->start_program(command => ['/bin/sleep', '120']);
+        my $id     = $async->{next_id};
+        my $told;
+        $async->{kept}{$id}->on_ready(
+            sub ($work) {
+                $told = $untold->is_ready;
+                $untold->cancel;
+            }
+        );
+        $settle->(sub { defined $told });
+        T2->ok(!$told, 'the caller does not know of its program yet');
+        $settle->(sub { $panes->()->@* == $before->@* });
+        T2->is($panes->(), $before, 'cancelling the start then removes it');
 
         # Two commands at a time and one waiting: whatever a run sends after
         # its start finds the queue full.
