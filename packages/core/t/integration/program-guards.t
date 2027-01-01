@@ -525,6 +525,11 @@ sub respawned ($server, $root, $version) {
         [0, 1], 'and not the replacement');
     $refused->($program, 'runs');
 
+    # With the program's own command only the process ID differs.
+    my $again = $server->start_program(command => ['/bin/sleep', '120']);
+    $server->cmd('respawn-pane', '-k', '-t', $again->pane_id);
+    $refused->($again, 'runs the same command');
+
     # The pane is respawned between the check and the command.
     for my $case (['capture_program', 'capture-pane'],
         ['close_program', 'kill-pane'])

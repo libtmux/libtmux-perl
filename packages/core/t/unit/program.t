@@ -339,7 +339,8 @@ for my $case (
         program => $gone_before
     ],
     ['whose pane shows another command', 1, '3.8', own => 0, pid => ''],
-    ['that closed its terminal', 0, '3.8', pid => ''],
+    ['whose pane holds another process', 1, '3.8', pid => '791'],
+    ['that closed its terminal',         0, '3.8', pid => ''],
     [
         'in another PID namespace', 0, '3.8',
         pid     => '',
