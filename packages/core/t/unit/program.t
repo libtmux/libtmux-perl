@@ -527,6 +527,82 @@ T2->is(
     );
 }
 
+# A handler of the caller's that sets another one, as for a second Ctrl-C.
+{
+    my $next = sub { };
+    local $SIG{USR1} = sub { $SIG{USR1} = $next };
+    LibTmux::Server::_hold(
+        sub ($let) {
+            $let->(sub { kill USR1 => $$ });
+        }
+    );
+    T2->ok(scalar($SIG{USR1} == $next),
+        'a handler that the caller sets in the meantime stays');
+}
+
+# Two signals come all the time, and both handlers die, so some come while the
+# handlers are replaced and put back.
+{
+    my @names   = qw(USR1 USR2);
+    my $signals = POSIX::SigSet->new(POSIX::SIGUSR1(), POSIX::SIGUSR2());
+    my ($none, $was) = map { POSIX::SigSet->new } 1, 2;
+    POSIX::sigprocmask(POSIX::SIG_BLOCK(), $signals, $was);
+    my $parent = $$;
+    my $sender = fork // die "fork: $!\n";
+    if (!$sender) {
+        my $end = time + 20;
+        while (time < $end && kill $names[rand 2], $parent) {
+            select undef, undef, undef, 0.00001;
+        }
+        POSIX::_exit(0);
+    }
+    our $inside = false;
+    my %wrong;
+    my $early   = false;
+    my %handler = map {
+        my $name = $_;
+        $name => sub {
+            $wrong{'ran early'}++ if $early;
+            die "$name\n"         if $inside;
+        }
+    } @names;
+    my $start = sub {
+        local $inside = true;
+        POSIX::sigprocmask(POSIX::SIG_UNBLOCK(), $signals);
+        LibTmux::Server::_hold(
+            sub ($let) {
+                $early = true;
+                my $work = join '', map { $_ } 1 .. 20;
+                $early = false;
+                $let->(
+                    sub {
+                        $work = join '', map { $_ } 1 .. 20;
+                    }
+                );
+            }
+        );
+    };
+    for (1 .. 3000) {
+        @SIG{@names} = @handler{@names};
+        try { $start->() }
+        catch ($error) { $early = false }
+        my $mask = POSIX::SigSet->new;
+        POSIX::sigprocmask(POSIX::SIG_BLOCK(), $signals, $mask);
+        POSIX::sigpending($none);
+        for my $name (@names) {
+            $wrong{'not put back'}++ if $SIG{$name} != $handler{$name};
+        }
+        $wrong{'left blocked'}++ if $mask->ismember(POSIX::SIGUSR1());
+    }
+    kill KILL => $sender;
+    waitpid $sender, 0;
+    @SIG{@names} = ('IGNORE') x 2;
+    @SIG{@names} = ('DEFAULT') x 2;
+    POSIX::sigprocmask(POSIX::SIG_SETMASK(), $was);
+    T2->is(\%wrong, {},
+        'handlers and the signal mask are put back whenever a signal comes');
+}
+
 # A capture with the rows tmux keeps above the screen, its limit, whether the
 # alternate screen shows, and what differs from a pane of tmux 3.7 that stayed
 # as it was.

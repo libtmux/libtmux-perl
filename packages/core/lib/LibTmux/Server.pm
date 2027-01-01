@@ -2710,9 +2710,10 @@ as L</close_program> describes: one that ignores C<HUP> keeps running.
 An exception from a signal handler of yours ends the wait and is rethrown in
 the same way. Handlers run during the wait, and not while the pane is created or
 removed: a signal that arrives then is delivered right after. A C<Ctrl-C> that
-reaches the whole process group does not stop the removal. When the method
-returns, your handlers are what they were before. A signal without a handler,
-or a handler that calls C<exit>, ends this process and leaves the pane.
+reaches the whole process group does not stop the removal. C<%SIG> holds
+another handler until the method returns, and then yours again, or the one that
+your handler set in the meantime. A signal without a handler, or a handler that
+calls C<exit>, ends this process and leaves the pane.
 
 C<output> can lack the end of the output of a program that exits right after
 writing, and at times nearly all of it, as L</capture_program> explains.
