@@ -468,17 +468,21 @@ T2->is(
     [(undef, 15, 'TERM') x 3],
     'a signal number and a signal name in either case are the same signal'
 );
-T2->is(
-    [
-        map { LibTmux::Program::_settle($_) } (
-            {pane_dead => '1', pane_pipe => '1'},
-            {pane_dead => '0', pane_pipe => '0'},
-            {pane_dead => '0', pane_pipe => '1'}
-        )
-    ],
-    [0, 0.5, 30],
-    'a wait looks on for a terminal, and longer for a pipe'
-);
+
+# Whether a wait is over some seconds after the exit, without and with a limit.
+for my $case (
+    ['of a dead pane',       1, 1, 0,   true,  true],
+    ['before half a second', 0, 0, 0.4, false, false],
+    ['after half a second',  0, 0, 0.5, true,  true],
+    ['while a pipe is open', 0, 1, 29,  false, false],
+    ['after half a minute',  0, 1, 30,  true,  false]
+    )
+{
+    my ($which, $dead, $pipe, $since, @over) = @$case;
+    my $row = {pane_dead => $dead, pane_pipe => $pipe};
+    T2->is([map { !!LibTmux::Program::_settled($row, $since, $_) } 0, 1],
+        \@over, "a wait $which");
+}
 T2->is(
     [map { (LibTmux::Program::_signal($_))[0] } qw(CLD IOT POLL)],
     [map { (LibTmux::Program::_signal($_))[0] } qw(CHLD ABRT IO)],

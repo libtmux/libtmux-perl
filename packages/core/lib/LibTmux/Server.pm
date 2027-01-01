@@ -1357,9 +1357,8 @@ sub _prepare ($self, $name, %args) {
         return $self->_program_op($args{program})->then(\&_own_row)->then(
             sub ($row) {
 
-                # Tells a wait how long output can still come.
-                $args{-settle}->$* = LibTmux::Program::_settle($row)
-                    if $args{-settle};
+                # Tells a wait whether output can still come.
+                $args{-row}->$* = $row if $args{-row};
                 return LibTmux::Program::_exit($row);
             }
         );
@@ -1911,13 +1910,13 @@ sub wait_program ($self, %args) {
     my $pause    = 0.01;
     my ($ended, $known);
     while (true) {
-        my $settle;
+        my $row;
         try {
             $ended = $self->_run(
                 $self->_operation(
                     'poll_program',
                     {program => $args{program}},
-                    -settle => \$settle
+                    -row => \$row
                 )
             ) // $ended;
         }
@@ -1928,7 +1927,11 @@ sub wait_program ($self, %args) {
         my $now  = _now();
         my $late = defined $deadline && $now >= $deadline;
         $known //= $now if $ended;
-        return $ended   if $ended && ($late || $now >= $known + $settle);
+        return $ended
+            if $ended
+            && ($late
+            || LibTmux::Program::_settled($row, $now - $known,
+                defined $deadline));
         LibTmux::X::Timeout->throw(
             message => 'program still runs after the wait timeout')
             if $late;
@@ -2591,9 +2594,11 @@ a second after it saw the exit, or at C<timeout>: a child of the program can
 keep the terminal open for as long as it runs. Under heavy load the end of the
 output can arrive later still.
 
-While a C<pipe-pane> is open on the pane, the wait gives it up to 30 seconds
-after the exit, or until C<timeout>, to read the rest of the output. tmux drops
-what it has not read by then when the pane is removed.
+While a C<pipe-pane> is open on the pane, the wait gives it until C<timeout>, or
+30 seconds after the exit when there is none, to read the rest of the output.
+tmux drops what it has not read by then when the pane is removed. A child that
+keeps the terminal open delays the wait for as long, since tmux does not show
+which of the two it waits for.
 
     my $exit = $server->wait_program(program => $program, timeout => 60);
 

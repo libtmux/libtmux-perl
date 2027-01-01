@@ -22,14 +22,19 @@ LibTmuxFixture->run(
         my $log = "$root/run";
         $server->cmd('set-hook', '-g', 'after-new-session',
             q(pipe-pane ") . LibTmuxFixture->late_reader($log) . q("));
-        my $run = $server->run_program(
-            command => LibTmuxFixture->piped_program($log),
-            timeout => 20
+        my $run;
+        my $limits = LibTmuxFixture->limited(
+            sub {
+                $run = $server->run_program(
+                    command => LibTmuxFixture->piped_program($log),
+                    timeout => 20
+                );
+            }
         );
         $server->cmd('set-hook', '-gu', 'after-new-session');
         T2->is(
-            [$run->{exit_code}, LibTmuxFixture->logged($log)],
-            [7,                 $rows],
+            [$run->{exit_code}, LibTmuxFixture->logged($log), $limits],
+            [7,                 $rows,                        'limited'],
             'a run lets the pipe of a hook write its whole log'
         );
 
@@ -38,11 +43,13 @@ LibTmuxFixture->run(
             command => LibTmuxFixture->piped_program($log));
         $server->cmd('pipe-pane', '-t', $program->pane_id,
             LibTmuxFixture->late_reader($log));
-        my $exit = $server->wait_program(program => $program);
+        my $exit;
+        $limits = LibTmuxFixture->limited(
+            sub { $exit = $server->wait_program(program => $program) });
         $server->close_program(program => $program);
         T2->is(
-            [$exit->{exit_code}, LibTmuxFixture->logged($log)],
-            [7,                  $rows],
+            [$exit->{exit_code}, LibTmuxFixture->logged($log), $limits],
+            [7,                  $rows,                        'unlimited'],
             'so does a wait without a limit before the removal'
         );
 

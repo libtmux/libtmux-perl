@@ -29,13 +29,13 @@ sub _submit ($self, $name, %args) {
     return $future->fail(
         LibTmux::Async::X::Closed->new(message => 'async server is closing'))
         if $self->{closing};
-    my $settle = delete $args{-settle};
+    my $row = delete $args{-row};
     my $operation;
     try {
         $operation =
             $name eq 'attach_argv'
             ? LibTmux::Operation->value($self->{core}->attach_argv(%args))
-            : $self->{core}->_operation($name, \%args, -settle => $settle);
+            : $self->{core}->_operation($name, \%args, -row => $row);
     }
     catch ($error) { return $future->fail($error) }
     my $id = ++$self->{next_id};
@@ -244,7 +244,7 @@ sub wait_program ($self, %args) {
         sub {
             my $loop  = $self->{loop};
             my $pause = 0;
-            my ($settle, $ended, $known);
+            my ($row, $ended, $known);
             my $exit = repeat {
                 my $rest =
                       $pause
@@ -257,7 +257,7 @@ sub wait_program ($self, %args) {
                             'poll_program',
                             program   => $args{program},
                             -admitted => $admitted,
-                            -settle   => \$settle
+                            -row      => \$row
                         );
                     }
                 );
@@ -267,7 +267,11 @@ sub wait_program ($self, %args) {
                 $ended = $poll->get // $ended;
                 return false unless $ended;
                 $known //= $loop->time;
-                return $loop->time >= $known + $settle;
+                return LibTmux::Program::_settled(
+                    $row,
+                    $loop->time - $known,
+                    exists $args{timeout}
+                );
             };
             $exit = $exit->else(
                 sub (@failure) {

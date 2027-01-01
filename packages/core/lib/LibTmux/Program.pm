@@ -25,14 +25,15 @@ sub _signal ($text) {
 # How long a wait looks on once tmux has the status, until it calls the pane
 # dead. It does that when it has read the terminal empty, which a child of the
 # program can put off for as long as it lives, and when a pipe-pane has read all
-# output. Removing the pane drops what such a pipe has not read, so that gets
-# more time.
+# output. Removing the pane drops what such a pipe has not read, so a wait
+# without a limit of its own gives that more time, and one with a limit all.
 # https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384
 use constant {SETTLE => 0.5, PIPED => 30};
 
-sub _settle ($row) {
-    return 0 if $row->{pane_dead};
-    return $row->{pane_pipe} ? PIPED : SETTLE;
+sub _settled ($row, $since, $limited) {
+    return true if $row->{pane_dead};
+    return $since >= SETTLE unless $row->{pane_pipe};
+    return !$limited && $since >= PIPED;
 }
 
 sub _exit ($row) {

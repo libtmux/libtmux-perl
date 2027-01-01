@@ -56,7 +56,9 @@ LibTmuxFixture->run(
                 $hook->($program, ++$reads);
                 my $read = $self->$submit($name, %to);
                 $read->on_done(
-                    sub ($exit) { $to{-settle}->$* = LibTmux::Program::SETTLE }
+                    sub ($exit) {
+                        $to{-row}->$* = {pane_dead => 0, pane_pipe => 0};
+                    }
                 );
                 return $read;
             };

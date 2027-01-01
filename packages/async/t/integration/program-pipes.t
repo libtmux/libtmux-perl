@@ -28,17 +28,32 @@ LibTmuxFixture->run(
         my $log = "$root/run";
         $sync->cmd('set-hook', '-g', 'after-new-session',
             'pipe-pane "' . LibTmuxFixture->late_reader($log) . '"');
-        my $run = $async->run_program(
-            command => LibTmuxFixture->piped_program($log),
-            timeout => 20
+        my $run;
+        my $limits = LibTmuxFixture->limited(
+            sub {
+                $run = $async->run_program(
+                    command => LibTmuxFixture->piped_program($log),
+                    timeout => 20
+                );
+                $loop->await($run);
+            }
         );
-        $loop->await($run);
         my $exit = $run->is_done ? $run->get->{exit_code} : $run->failure;
         T2->is(
-            [$exit, LibTmuxFixture->logged($log)],
-            [7,     LibTmuxFixture->PIPED_ROWS],
+            [$exit, LibTmuxFixture->logged($log), $limits],
+            [7,     LibTmuxFixture->PIPED_ROWS,   'limited'],
             'an async run lets the pipe of a hook write its whole log'
         );
+
+        my $plain = LibTmuxFixture->limited(
+            sub {
+                $loop->await(
+                    $async->run_program(command => ['/bin/sh', '-c', 'exit 7'])
+                );
+            }
+        );
+        T2->is($plain, 'unlimited',
+            'an async run without a limit gives up on a pipe after a time');
         $loop->await($async->close);
     },
     timeout => 5

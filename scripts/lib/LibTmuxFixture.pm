@@ -112,6 +112,20 @@ sub logged ($class, $log) {
     return scalar(() = <$in>);
 }
 
+# Run code, and return whether its waits say that they have a limit. Without
+# one a wait gives up on a pipe after a time.
+sub limited ($class, $code) {
+    my $settled = \&LibTmux::Program::_settled;
+    my %said;
+    no warnings 'redefine';
+    local *LibTmux::Program::_settled = sub ($row, $since, $limited) {
+        $said{$limited ? 'limited' : 'unlimited'} = true;
+        return $settled->($row, $since, $limited);
+    };
+    $code->();
+    return join ' ', sort keys %said;
+}
+
 # Put a readlink of our own before the others in the PATH of the jobs tmux runs.
 # It runs the shell code given and says when it starts and ends. Return code
 # that waits for either, and whether it came.
