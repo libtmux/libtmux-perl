@@ -274,7 +274,9 @@ Return the supervisor PID. It differs from the program PID.
 
 =head2 cleanup_complete
 
-True only after a valid supervisor result proves owned program cleanup.
+True only after a valid supervisor result proves owned program cleanup, or that
+the command was left to finish on its own, as L<LibTmux::Transport/RESULTS>
+describes.
 
 =head2 take_result_handle
 

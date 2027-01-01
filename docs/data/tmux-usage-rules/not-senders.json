@@ -204,7 +204,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "sub { ['kill-pane', '-t', $pane] })->then(sub { undef })->catch("
+          "return $self->_held_op($program, $remove)->then(sub { undef })->catch("
         ]
       },
       {

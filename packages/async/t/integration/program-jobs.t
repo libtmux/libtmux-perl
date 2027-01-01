@@ -4,6 +4,63 @@ use IO::Async::Loop::Ppoll;
 use LibTmux::Async::Server;
 use LibTmuxFixture;
 
+# A hook of the user's runs a job when the library removes a pane. The Future of
+# close_program does not wait for its end.
+sub slow_removals ($sync, $root, $loop) {
+    my $start = \&LibTmux::ProcessJob::start;
+    my $limit = 60;
+    no warnings 'redefine';
+    local *LibTmux::ProcessJob::start = sub ($class, %args) {
+        $args{timeout} = $limit
+            if grep { $_ eq 'kill-pane' } $args{argv}->@*;
+        return $class->$start(%args);
+    };
+    my $came = sub ($what) {
+        for (1 .. 1000) {
+            return !!unlink "$root/$what" if -e "$root/$what";
+            $loop->loop_once(0.01);
+        }
+        return false;
+    };
+    my $panes = sub {
+        try { return $sync->cmd('list-panes', '-a')->stdout }
+        catch ($error) { return "$error" }
+    };
+    my $before = $panes->();
+    $sync->cmd('set-hook', '-g', 'after-kill-pane',
+              "run-shell ': > $root/starts; sleep 4; echo saved;"
+            . " : > $root/ends'");
+    for my $kind ('a deadline', 'a cancelled Future', 'a closed facade') {
+        $limit = $kind eq 'a deadline' ? 2 : 60;
+        my $async = LibTmux::Async::Server->new(
+            loop        => $loop,
+            socket_path => "$root/s",
+            config_file => '/dev/null',
+            executable  => LibTmuxFixture->test_tmux,
+            timeout     => 5
+        );
+        my $program =
+            $loop->await(
+            $async->start_program(command => ['/bin/sleep', '120']))->get;
+        my $call = $async->close_program(program => $program);
+        my @came = $came->('starts');
+        $call->cancel       if $kind eq 'a cancelled Future';
+        $loop->await($call) if $kind eq 'a deadline';
+        my $closed = $loop->await($async->close);
+        push @came, !-e "$root/ends", $came->('ends');
+        $loop->await($loop->delay_future(after => 0.3));
+        T2->is(
+            [$call->state, @came, $closed->state, $panes->()],
+            [
+                $kind eq 'a deadline' ? 'done' : 'cancelled',
+                true, true, true, 'done', $before
+            ],
+            "the sessions stay when $kind comes before the end of a removal"
+        );
+    }
+    $sync->cmd('set-hook', '-gu', 'after-kill-pane');
+}
+
 # As the test of this name in the core: the client of a job ends before the job
 # does, here for a deadline, a cancelled Future and a closed facade.
 LibTmuxFixture->run(
@@ -65,6 +122,7 @@ LibTmuxFixture->run(
                 "the sessions stay when $kind ends the client of a job"
             );
         }
+        slow_removals($sync, $root, $loop);
     },
     timeout => 5
 );

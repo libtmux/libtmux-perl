@@ -205,7 +205,7 @@ sub _supervise ($args, $alive_r, $result_w) {
     my %data = (stdout => '', stderr => '', exec => '');
     my ($offset,     $done, $group_ready, $released, $killed) = (0, 0, 0, 0, 0);
     my ($raw_status, $grace, $cleanup_deadline);
-    my ($group_complete, $direct_reaped) = (false, false);
+    my ($group_complete, $direct_reaped, $left) = (false, false, false);
     my $deadline = _now() + $args->{timeout};
     my $terminate =
         sub ($signal) { kill $signal, ($group_ready ? -$pid : $pid) };
@@ -238,6 +238,10 @@ sub _supervise ($args, $alive_r, $result_w) {
             }
         }
         $reason //= 'Timeout' if $now >= $deadline;
+
+        # Some commands must not be stopped once they run. This process ends
+        # without them then, and nobody reads what they still print.
+        if ($reason && $released && $args->{_leave}) { $left = true; last }
         if ($reason && !defined $grace) {
             $terminate->('TERM');
             $grace            = $now + 0.05;
@@ -349,8 +353,9 @@ sub _supervise ($args, $alive_r, $result_w) {
             }
         }
     }
-    my $record = {
-        cleanup_complete => $direct_reaped && $group_complete ? true : false,
+    my $complete = $left || $direct_reaped && $group_complete;
+    my $record   = {
+        cleanup_complete => $complete ? true : false,
         stdout           => encode_base64($data{stdout}, ''),
         stderr           => encode_base64($data{stderr}, ''),
         raw_status       => $raw_status,
@@ -408,6 +413,9 @@ restores its inherited mask before execution.
 Application SIGCHLD handlers remain intact; SIGCHLD=IGNORE is refused.
 Cancellation handles are borrowed and remain open. Cancellation after release
 can have effects and never implies rollback. Parent death triggers cleanup.
+The tmux command with which L<LibTmux::Server/close_program> removes a pane is
+the exception: once it runs, a timeout, a cancellation or parent death ends only
+the wait for it, and it finishes on its own.
 
 Owned supervisor and command branches close unrelated inherited descriptors
 through Linux C</proc/self/fd>, preserving the caller's handles. Native

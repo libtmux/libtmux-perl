@@ -3,6 +3,7 @@ use Test2::V1;
 use Scalar::Util qw(blessed);
 use POSIX        qw(WNOHANG SIGCHLD SIGINT SIGTERM SIG_BLOCK SIG_SETMASK);
 use JSON::PP     ();
+use File::Temp   qw(tempdir);
 
 my $loaded = eval { require LibTmux::Transport; 1 };
 T2->ok($loaded, 'bounded literal process transport is loadable');
@@ -189,6 +190,58 @@ T2->is($blocked[1], $blocked[0],
         ["done\n",       0],
         'a shielded command drops an interrupt from before it left the group'
     );
+}
+
+# A command that must not be stopped runs on when its time is up, when it is
+# cancelled and when its supervisor is told to end. Only the wait for it ends.
+# Like tmux it ignores PIPE, which its output then meets.
+{
+    my $root = tempdir(CLEANUP => 1);
+    my %end  = (
+        'a limit'       => sub ($job) { },
+        'a cancel'      => sub ($job) { $job->cancel },
+        'an interrupt'  => sub ($job) { kill TERM => $job->pid },
+        'a lost caller' => sub ($job) { close delete $job->{alive_w} }
+    );
+    for my $kind (sort keys %end) {
+        my ($starts, $ends) = map { "$root/$kind $_" } qw(starts ends);
+        my $job = LibTmux::Transport->start(
+            argv => [
+                '/bin/sh',
+                '-c',
+                'trap "" PIPE; : > "$1"; echo early; sleep 2; echo late; '
+                    . ': > "$2"',
+                'sh',
+                $starts,
+                $ends
+            ],
+            timeout => $kind eq 'a limit' ? 1 : 60,
+            _leave  => true
+        );
+        for (1 .. 500) {
+            last if -e $starts;
+            select undef, undef, undef, 0.01;
+        }
+        $end{$kind}->($job);
+        my $error;
+        try { $job->wait }
+        catch ($caught) { $error = ref $caught }
+        my $early = !-e $ends;
+        for (1 .. 500) {
+            last if -e $ends;
+            select undef, undef, undef, 0.01;
+        }
+        T2->is(
+            [$error, $early, $job->cleanup_complete, !!-e $ends],
+            [
+                'LibTmux::X::' . ($kind eq 'a limit' ? 'Timeout' : 'Cancelled'),
+                true,
+                true,
+                true
+            ],
+            "$kind ends the wait and leaves the command to finish"
+        );
+    }
 }
 
 my $corrupt = LibTmux::Transport->start(argv => [$^X, '-e', 'print "bytes"']);

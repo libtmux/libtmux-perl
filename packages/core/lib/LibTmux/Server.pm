@@ -142,10 +142,21 @@ sub _cmd_op ($self, $argv, %options) {
 
 # Several commands in one tmux call. Nothing else runs in the daemon between
 # them, and the first that fails ends the call.
+#
+# The client of a kill-pane is never stopped. A hook of the user's can run a job
+# after the removal, and from 3.5 to 3.7c tmux ends, with every session, when it
+# prints what that job wrote, or that it failed, to a client that is gone.
+# https://github.com/tmux/tmux/blob/3.7c/cmd-run-shell.c#L78-L105
 sub _chain_op ($self, @commands) {
-    my @argv = map { (';', _literal_args($_)) } @commands;
+    my $removes = grep { $_->[0] eq 'kill-pane' } @commands;
+    my @argv    = map  { (';', _literal_args($_)) } @commands;
     shift @argv;
-    $self->_checked($self->_process_op([$self->_prefix, '-u', @argv]));
+    $self->_checked(
+        $self->_process_op(
+            [$self->_prefix, '-u', @argv],
+            $removes ? (_leave => true) : ()
+        )
+    );
 }
 
 sub at_least ($class, $version, $minimum) {
@@ -1405,19 +1416,25 @@ sub _prepare ($self, $name, %args) {
         );
     }
     if ($name eq 'close_program') {
-        my $pane = $args{program}->pane_id;
-        return $self->_held_op($args{program},
-            sub { ['kill-pane', '-t', $pane] })->then(sub { undef })->catch(
+        my $program = $args{program};
+        my $sent    = false;
+        my $remove  = sub {
+            $sent = true;
+            return ['kill-pane', '-t', $program->pane_id];
+        };
+        return $self->_held_op($program, $remove)->then(sub { undef })->catch(
             sub ($error) {
                 die $error
-                    unless blessed($error)
-                    && $error->isa('LibTmux::X::Command');
+                    unless $sent
+                    && blessed($error)
+                    && grep { $error->isa("LibTmux::X::$_") }
+                    qw(Command Timeout OutputLimit Transport);
 
-                # A hook that failed after the removal fails the call.
-                return $self->_program_op($args{program})
-                    ->then(sub { die $error });
+                # A hook that runs after the removal can fail the call, or keep
+                # it from ending in time.
+                return $self->_program_op($program)->then(sub { die $error });
             }
-            )->catch(
+        )->catch(
             sub ($error) {
 
                 # The pane cannot outlive its daemon generation. One that
@@ -1429,7 +1446,7 @@ sub _prepare ($self, $name, %args) {
                     qw(NoSuchTarget NoServer StaleReference);
                 undef;
             }
-            );
+        );
     }
     if ($name eq 'batch') {
         LibTmux::X::InvalidArgument->throw(
@@ -2518,12 +2535,15 @@ call. It can print, fail or take its time: the start goes by what tmux answers
 and still returns the program. A pane such a hook adds is not the program's
 and stays after L</close_program>, with its window and session.
 
-Before 3.8 keep a C<run-shell> job in a hook silent, and let it exit with 0.
-There tmux ends, with every session, when it reports what such a job printed,
-or that it failed, to a tmux command that is gone by then
+On tmux 3.7 to 3.7c this library can end the tmux server, with every session.
+It stops a tmux command it sent when the command timeout of L</new> passes, when
+a Future is cancelled and when this process ends. When a C<run-shell> job of a
+hook of yours still runs for that command, and then prints something or fails,
+tmux reports that to a command that is gone, and crashes
 (L<cmd-run-shell.c|https://github.com/tmux/tmux/blob/3.7c/cmd-run-shell.c#L78-L105>).
-A command timeout, a cancelled Future and the end of this process all end the
-tmux command that set the hook off.
+Only the command that removes a program's pane is never stopped, as
+L</close_program> describes. For the others, give C<timeout> in L</new> more
+time than such a job takes, or keep the job silent and let it exit with 0.
 
 A failure after the pane exists removes it and rethrows. The placeholder bears
 a mark of its own, so the pane is found even when tmux cuts its answer off, as
@@ -2721,6 +2741,13 @@ its terminal too.
 
 Removing the pane also drops the output that a C<pipe-pane> on it has not read
 yet, which cuts a log. L</wait_program> gives the pipe time.
+
+The tmux command that removes the pane is never stopped, so a hook of yours that
+it sets off can take its time and print. When that takes longer than the command
+timeout of L</new>, the method looks for the pane and returns when it is gone. A
+pane that is still there throws L<LibTmux::X/Timeout>, and tmux can remove it
+later. The commands that read the pane before are stopped at the timeout, which
+can end tmux 3.7 to 3.7c as L</start_program> describes.
 
 A pane that somebody else respawned is not removed and throws
 L<LibTmux::X/StaleReference>, as L</poll_program> describes.

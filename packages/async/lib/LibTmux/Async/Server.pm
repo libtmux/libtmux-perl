@@ -383,10 +383,14 @@ Cancel active operations, suppress subsequent command continuations, reject
 new operations, and return a fresh cleanup observer L<Future>. The removal of
 a pane that a cancelled L</start_program> or L</run_program> created is not
 cancelled: it finishes first, and its own failure is not reported. Only
-successful C<is_done> completion proves owned processes and pipes finished.
+successful C<is_done> completion proves owned processes and pipes finished. A
+tmux command that is removing a program's pane is not counted: where its Future
+is cancelled or its time is up, it is left to finish on its own.
 Cancellation of an observer does not cancel cleanup. The caller must drive its
 borrowed loop through shutdown. No tmux server is destroyed by closing this
-facade.
+facade, with one exception: on tmux 3.7 to 3.7c, stopping a command can end the
+server while a hook of yours runs a job for that command, as
+L<LibTmux::Server/start_program> describes. Let the Futures finish first there.
 
 =head1 CORE OPERATIONS
 
@@ -613,6 +617,8 @@ versionadded: 0.004
 =head2 close_program
 
 See L<LibTmux::Server/close_program> for arguments, returned value, and completion.
+Cancelling the Future does not stop a tmux command that is removing the pane by
+then.
 
 versionadded: 0.004
 
