@@ -531,27 +531,38 @@ sub respawned ($server, $root, $version) {
     $server->cmd('respawn-pane', '-k', '-t', $again->pane_id);
     $refused->($again, 'runs the same command');
 
-    # The pane is respawned between the check and the command.
-    for my $case (['capture_program', 'capture-pane'],
-        ['close_program', 'kill-pane'])
+    # The pane is respawned between the check and the command. tmux can name no
+    # process for a replacement that has ended.
+    for my $case (
+        ['capture_program', 'capture-pane', 'exec sleep 120'],
+        ['capture_program', 'capture-pane', 'exit 42'],
+        ['close_program',   'kill-pane',    'exec sleep 120'],
+        ['close_program',   'kill-pane',    'exit 42']
+        )
     {
-        my ($method, $command) = @$case;
+        my ($method, $command, $script) = @$case;
         my $late = $server->start_program(@$exits);
         $server->wait_program(program => $late, timeout => 10);
         my $done;
+        my $respawn = sub {
+            $other->($late, '/bin/sh', '-c', $script);
+            eventually(
+                sub { asked($server, $late, '#{pane_dead_status}') eq '42' },
+                'the exit of the replacement')
+                if $script eq 'exit 42';
+        };
         failure(
             sub {
                 answered(
                     sub ($argv, $send) {
-                        $other->($late, '/bin/sleep', '120')
-                            if sends($argv, $command) && !$done++;
+                        $respawn->() if sends($argv, $command) && !$done++;
                         return $send->();
                     },
                     sub { $server->$method(program => $late) }
                 );
             },
             'StaleReference',
-            "$method refuses a pane respawned just before $command"
+"$method refuses a pane respawned with '$script' just before $command"
         );
         outcome(sub { $server->cmd('kill-pane', '-t', $late->pane_id) });
     }
