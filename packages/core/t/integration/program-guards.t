@@ -364,7 +364,8 @@ sub other_daemons () {
                 );
                 T2->is(holders($server), $others,
                     "$name leaves the panes of another daemon as they were");
-            }
+            },
+            timeout => 5
         );
     }
 }
