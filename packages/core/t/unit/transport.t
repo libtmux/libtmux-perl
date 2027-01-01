@@ -140,6 +140,17 @@ $result = LibTmux::Transport->run(
 T2->is($result->stdout, 'done',
     'early stdin closure does not signal the caller');
 
+# A tmux daemon and its programs would keep what the command has blocked.
+my @blocked = map {
+    LibTmux::Transport->run(
+        argv     => ['/bin/grep', 'SigBlk', '/proc/self/status'],
+        shielded => $_
+    )->stdout
+} false, true;
+T2->like($blocked[0], qr/\ASigBlk:\s+[0-9a-f]+\n\z/, 'a command has a mask');
+T2->is($blocked[1], $blocked[0],
+    'and a shielded one has no other signals blocked');
+
 my $corrupt = LibTmux::Transport->start(argv => [$^X, '-e', 'print "bytes"']);
 my $wire_handle = $corrupt->take_result_handle;
 my $wire        = do { local $/; <$wire_handle> };
