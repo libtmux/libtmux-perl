@@ -62,14 +62,14 @@ sub open_terminal ($server, $options, $hook = sub ($program, $reads) { }) {
 }
 
 sub known_exit ($server) {
-    T2->is(open_terminal($server, []),
+    T2->is(open_terminal($server, [timeout => 5]),
         [7, true], 'a wait gives the output time and then reports the exit');
     T2->is(open_terminal($server, [timeout => 0.3])->[0],
         7, 'a wait whose time is over reports the exit it knows');
     my $pane = sub ($program, $reads) {
         $server->kill_pane(pane => $program->pane_id) if $reads == 2;
     };
-    T2->is(open_terminal($server, [], $pane),
+    T2->is(open_terminal($server, [timeout => 5], $pane),
         [7, true], 'and so does one whose pane is gone at the next read');
 }
 

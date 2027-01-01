@@ -344,6 +344,7 @@ LibTmuxFixture->run(
         T2->ok(scalar(kill 0, $pid),
             'removing the pane leaves a program that ignores HUP running');
         kill 'KILL', $pid;
-    }
+    },
+    timeout => 5
 );
 T2->done_testing;

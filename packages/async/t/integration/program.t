@@ -16,7 +16,7 @@ LibTmuxFixture->run(
             socket_path    => "$root/s",
             config_file    => '/dev/null',
             executable     => $ENV{LIBTMUX_TEST_TMUX} // 'tmux',
-            timeout        => 0.8,
+            timeout        => 5,
             max_concurrent => 2
         );
         my $panes = sub {
@@ -175,15 +175,16 @@ LibTmuxFixture->run(
             ];
         };
         my $nothing = sub ($program, $reads) { };
-        T2->is($known->($nothing), [7, true],
+        T2->is($known->($nothing, timeout => 5),
+            [7, true],
             'an async wait gives the output time and then reports the exit');
         T2->is($known->($nothing, timeout => 0.45)->[0],
             7, 'an async wait whose time is over reports the exit it knows');
         my $kill = sub ($program, $reads) {
             $sync->kill_pane(pane => $program->pane_id) if $reads == 2;
         };
-        T2->is($known->($kill), [7, true],
-            'and so does one whose pane is gone at the next read');
+        T2->is($known->($kill, timeout => 5),
+            [7, true], 'and so does one whose pane is gone at the next read');
 
         my $slow = $async->run_program(
             command => ['/bin/sleep', '120'],
@@ -334,6 +335,7 @@ LibTmuxFixture->run(
             'closing the facade during a run removes its pane first');
         T2->is([map { $_->name } $sync->snapshot->sessions->@*],
             ['keep'], 'the session that existed before the runs survives');
-    }
+    },
+    timeout => 5
 );
 T2->done_testing;

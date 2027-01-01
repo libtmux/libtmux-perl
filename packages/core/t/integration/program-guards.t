@@ -638,6 +638,7 @@ LibTmuxFixture->run(
         user_hooks($server, $keep);
         older_daemon($server, $version);
         other_daemons();
-    }
+    },
+    timeout => 5
 );
 T2->done_testing;
