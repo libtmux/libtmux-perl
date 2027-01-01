@@ -2456,9 +2456,15 @@ Rows that scrolled past the C<history-limit> of the pane are gone. tmux then
 drops a tenth of the history at a time and does not count it
 (L<grid.c|https://github.com/tmux/tmux/blob/3.7/grid.c#L384-L445>), so
 C<truncated> is also true for a history filled to more than nine tenths, where
-rows can have been dropped, and for a pane that keeps none. Resizing the pane
-to wrap fewer rows and clearing its history can hide such a loss. What a hook
-of yours on C<capture-pane> prints is in C<output>.
+rows can have been dropped, and for a pane that keeps none.
+
+C<truncated> does not show every loss. When the pane gets lower, as when a
+client with a smaller terminal attaches, tmux first deletes the rows below the
+cursor (L<screen.c|https://github.com/tmux/tmux/blob/3.7/screen.c#L409-L434>).
+Clearing the history deletes its rows, and a pane resized to wrap fewer rows
+can hide that a full history dropped some. tmux counts none of these.
+
+What a hook of yours on C<capture-pane> prints is in C<output>.
 
 The read works while the program runs and after it exits, until
 L</close_program>.
