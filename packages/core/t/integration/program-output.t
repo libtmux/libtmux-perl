@@ -35,6 +35,39 @@ sub left_children ($server) {
     );
 }
 
+# A child that writes without a pause. While the terminal holds bytes tmux has
+# the exit and does not call the pane dead. Each child ends by itself.
+sub busy_children ($server) {
+    my @runs;
+    for (1 .. 6) {
+        my $from = time;
+        my $run  = ran(
+            $server,
+            'timeout -s KILL 8 yes bg & sleep 0.3; exit 7',
+            timeout => 5
+        );
+        push @runs, [$run->@{qw(exit_code truncated)}, time - $from < 4];
+    }
+    T2->is(
+        \@runs,
+        [([7, true, true]) x 6],
+        'a child that writes without a pause does not hide the exit'
+    );
+
+    # One row, drawn again and again, so no row is dropped.
+    my $paint = q($_ = "x\r" x 4096; syswrite STDOUT, $_ while 1);
+    my $run   = ran(
+        $server,
+        "echo hi; timeout -s KILL 8 $^X -e '$paint' & sleep 0.3; exit 7",
+        timeout => 5
+    );
+    T2->is(
+        [$run->@{qw(exit_code output truncated)}],
+        [7, "hi\nx\n", true],
+        'and the output is said to be open'
+    );
+}
+
 # tmux has the exit, and its answers say the terminal is still open. The hook
 # is called before each read. Return the exit, whether the wait read again, and
 # whether it ended long before a timeout of 20 seconds.
@@ -233,6 +266,7 @@ LibTmuxFixture->run(
             unless $server->at_least($version, '3.7');
         $counts = $server->at_least($version, '3.8');
         left_children($server);
+        busy_children($server);
         known_exit($server);
         missing_rows($server);
         shrunk_history($server);

@@ -97,6 +97,29 @@ LibTmuxFixture->run(
             'a start leaves the signal mask the loop has set'
         );
 
+        # A child that writes without a pause: tmux has the exit and does not
+        # call the pane dead.
+        my @busy;
+        for (1 .. 6) {
+            my $from  = $loop->time;
+            my $flood = $async->run_program(
+                command => [
+                    '/bin/sh', '-c',
+                    'timeout -s KILL 8 yes bg & sleep 0.3; exit 7'
+                ],
+                timeout => 5
+            );
+            $loop->await($flood);
+            my $got = $flood->is_done ? $flood->get : {};
+            push @busy,
+                [$got->@{qw(exit_code truncated)}, $loop->time - $from < 4];
+        }
+        T2->is(
+            \@busy,
+            [([7, true, true]) x 6],
+            'a child that writes without a pause does not hide the exit'
+        );
+
         # The program ends only when input arrives, so the wait is pending
         # while another operation runs on the same loop.
         my $started = $async->start_program(

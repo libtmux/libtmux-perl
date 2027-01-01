@@ -780,7 +780,8 @@ sub _screen_op ($self, $program, $lines, $bytes, $left = $ATTEMPTS) {
     my $from   = $lines < 2**31 ? $lines : 2**31 - 1;
     my @fields = (
         qw(history_size history_added history_collected),
-        @LibTmux::Program::BEGAN, qw(alternate_on pid)
+        @LibTmux::Program::BEGAN,
+        qw(alternate_on pane_dead pane_dead_status pane_dead_signal pid)
     );
 
     # The program's rows end where the record starts. It can print rows that
@@ -2535,6 +2536,10 @@ blank rows after the last text are dropped. C<truncated> is true when rows or
 octets were left out, and when the program left the terminal on its alternate
 screen, which covers the last rows printed before it. What a program showed
 there is gone once it leaves that screen, and nothing tells so.
+
+C<truncated> is also true when the program has ended and tmux has not yet read
+its terminal empty: the end of the output can then be missing. A child that
+prints without a pause keeps it so.
 
 Rows that scrolled past the C<history-limit> of the pane are gone, and so are
 rows that somebody, or the program, cleared from the history. C<truncated> is

@@ -103,15 +103,24 @@ sub _dropped ($row, $began) {
     return $held > $full - (int($full / 10) || 1);
 }
 
+# Whether tmux can have output of an ended program that it has not read. It
+# calls the pane dead once the terminal holds none.
+# https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384
+sub _unread ($row) { !$row->{pane_dead} && defined _exit($row) }
+
 # Keep the last rows and bytes of a capture that reaches as many rows above the
 # screen as it may keep, starting at a row or at least a character. Nothing
 # shows the rows that the alternate screen covers.
 sub _screen ($bytes, $row, $lines, $max_bytes, $began) {
     $bytes =~ s/\n+\z/\n/;
     $bytes = '' if $bytes eq "\n";
-    my @rows      = split /^/, $bytes;
-    my $above     = $row->{history_size} > $lines;
-    my $truncated = $above || $row->{alternate_on} || _dropped($row, $began);
+    my @rows  = split /^/, $bytes;
+    my $above = $row->{history_size} > $lines;
+    my $truncated =
+           $above
+        || $row->{alternate_on}
+        || _unread($row)
+        || _dropped($row, $began);
 
     # Joined rows are fewer, and the first can be the end of a longer one.
     shift @rows if $above && @rows > 1 && @rows <= $lines;

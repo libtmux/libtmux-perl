@@ -515,6 +515,7 @@ sub screen ($bytes, $lines, $max_bytes, $size = 0, $limit = 2000,
         history_added     => '',
         history_collected => '',
         alternate_on      => $on,
+        %dead,
         %more
     );
     $began{history_generation} = 1 if length $now{history_generation};
@@ -565,6 +566,17 @@ T2->is(
     ],
     [0, 1, 1, 0],
     'rows tmux counts as dropped and a cleared history are reported'
+);
+T2->is(
+    [
+        map { screen("a\n", 9, 9, 0, 2000, 0, @$_)->{truncated} ? 1 : 0 } (
+            [pane_dead_status => '7'],
+            [pane_dead_signal => '9'],
+            [pane_dead_status => '7', pane_dead => '1'], []
+        )
+    ],
+    [1, 1, 0, 0],
+    'an ended program whose terminal is not read empty is reported'
 );
 T2->is(
     screen("a\nb\n", 2, 100, 2),
