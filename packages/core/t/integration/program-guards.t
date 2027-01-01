@@ -353,7 +353,8 @@ sub other_daemons () {
                     $server, $root, $command,
                     sub {
                         if ($command eq 'kill-pane') {
-                            $code->($server, $program);
+                            T2->is(outcome(sub { $code->($server, $program) }),
+                                undef, "$name takes the pane for gone");
                             return;
                         }
                         failure(sub { $code->($server, $program) },
