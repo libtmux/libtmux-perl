@@ -151,6 +151,27 @@ T2->like($blocked[0], qr/\ASigBlk:\s+[0-9a-f]+\n\z/, 'a command has a mask');
 T2->is($blocked[1], $blocked[0],
     'and a shielded one has no other signals blocked');
 
+# An interrupt reaches the supervisor as soon as it runs.
+{
+    require LibTmux::Platform::Linux;
+    my $first = \&LibTmux::Platform::Linux::_subreaper;
+    no warnings 'redefine';
+    local *LibTmux::Platform::Linux::_subreaper = sub {
+        kill INT => $$;
+        return $first->();
+    };
+    my $output;
+    try {
+        $output = LibTmux::Transport->run(
+            argv     => ['/bin/echo', 'done'],
+            shielded => true
+        )->stdout;
+    }
+    catch ($error) { $output = "$error" }
+    T2->is($output, "done\n",
+        'an interrupt does not cancel a shielded command');
+}
+
 # A terminal interrupts the process group just before the command leaves it.
 {
     my $leave = \&LibTmux::Transport::setpgid;
