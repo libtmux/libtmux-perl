@@ -465,6 +465,11 @@ T2->is(
     [(undef, 15, 'TERM') x 3],
     'a signal number and a signal name in either case are the same signal'
 );
+T2->is(
+    [map { (LibTmux::Program::_signal($_))[0] } qw(CLD IOT POLL)],
+    [map { (LibTmux::Program::_signal($_))[0] } qw(CHLD ABRT IO)],
+    'two names of one signal have one number'
+);
 
 # A capture with the rows tmux keeps above the screen, its limit, whether the
 # alternate screen shows, and what differs from a pane of tmux 3.7 that stayed

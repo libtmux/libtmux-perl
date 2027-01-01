@@ -11,7 +11,9 @@ sub generation ($self)           { $self->{generation} }
 
 my @names = split ' ', $Config::Config{sig_name} // '';
 my %number;
-@number{@names} = 0 .. $#names;
+
+# The last names are other ones for signals named before.
+@number{@names} = split ' ', $Config::Config{sig_num} // '';
 
 # tmux reports a number on Linux and a name where sys_signame exists.
 sub _signal ($text) {
