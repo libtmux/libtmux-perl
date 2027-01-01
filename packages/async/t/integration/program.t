@@ -294,25 +294,28 @@ LibTmuxFixture->run(
         T2->is($panes->(), $before,
             'a full queue does not keep a cancelled run from its removal');
 
-        my $busy = $tight->run_program(
-            command => [
-                '/bin/sh', '-c', 'touch "$1"; while [ -e "$1" ]; do :; done',
-                'sh',      "$root/busy"
-            ],
-            timeout => 20
-        );
-        $settle->(sub { -e "$root/busy" });
-        $loop->await($loop->delay_future(after => 0.3));
-        my $crowd = $fill->('polls');
-        unlink "$root/busy" or die "unlink $root/busy: $!";
-        $loop->await($loop->delay_future(after => 0.5));
-        T2->ok(!$busy->is_ready, 'a full queue delays a run');
-        $release->('polls', $crowd);
-        $loop->await($busy);
-        T2->ok($busy->is_done && $refused->($crowd) >= 2,
-            'and does not make it fail')
-            or T2->diag($busy->failure);
-        T2->is($panes->(), $before, 'its pane is removed');
+        # The queue fills up just before the run sends the command.
+        for my $step (qw(poll_program capture_program)) {
+            my $submit = \&LibTmux::Async::Server::_submit;
+            my $crowd;
+            no warnings 'redefine';
+            local *LibTmux::Async::Server::_submit = sub ($self, $name, %to) {
+                $crowd //= $fill->($step) if $name eq $step;
+                return $self->$submit($name, %to);
+            };
+            my $busy =
+                $tight->run_program(command => ['/bin/true'], timeout => 20);
+            $settle->(sub { $crowd });
+            T2->ok(
+                !$busy->is_ready && $refused->($crowd) >= 2,
+                "the queue is full at $step, and the run waits"
+            );
+            $release->($step, $crowd);
+            $loop->await($busy);
+            T2->ok($busy->is_done, 'the full queue does not make it fail')
+                or T2->diag($busy->failure);
+            T2->is($panes->(), $before, 'its pane is removed');
+        }
         $loop->await($tight->close);
 
         my $open = $async->run_program(
