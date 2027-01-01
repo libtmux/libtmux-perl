@@ -54,13 +54,11 @@ LibTmuxFixture->run(
         );
 
         # Nothing reads this pipe before the limit.
-        my $stuck = $server->start_program(
-            command => LibTmuxFixture->piped_program("$root/none"));
-        $server->cmd('pipe-pane', '-t', $stuck->pane_id, 'exec sleep 20');
-        my $from = time;
+        my $stuck = LibTmuxFixture->unread($server, "$root/none");
+        my $from  = time;
         my $told;
         try {
-            $told = $server->wait_program(program => $stuck, timeout => 2)
+            $told = $server->wait_program(program => $stuck, timeout => 3)
                 ->{exit_code};
         }
         catch ($error) { $told = "$error" }

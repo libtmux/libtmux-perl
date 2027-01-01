@@ -85,21 +85,44 @@ sub program_calls ($class, $server) {
     );
 }
 
-# A program that prints more than a pipe of the kernel holds and then exits
-# with 7, a pipe-pane command that starts to read five seconds after that, and
-# the number of rows in the log once it has read all.
+# A program that waits for a pipe, prints more than a pipe of the kernel holds
+# and exits with 7; a pipe-pane command that starts to read five seconds after
+# that, and one that never reads; and the number of rows in the log once all is
+# read. Each wait of a shell here gives up after half a minute or so.
 use constant PIPED_ROWS => 20_000;
 
+sub _until ($file) {
+    return "i=0; until test -e '$file' || test \$((i += 1)) -gt 600; "
+        . 'do sleep 0.05; done; ';
+}
+
 sub piped_program ($class, $log) {
+    my $rows = PIPED_ROWS;
     return [
-        '/bin/sh', '-c',       'sleep 0.3; seq 1 "$1"; : > "$2"; exit 7',
-        'sh',      PIPED_ROWS, "$log.end"
+        '/bin/sh', '-c',
+        _until("$log.open") . "seq 1 $rows; : > '$log.end'; exit 7"
     ];
 }
 
 sub late_reader ($class, $log) {
-    return "until test -e '$log.end'; do sleep 0.05; done; "
+    return
+          ": > '$log.open'; "
+        . _until("$log.end")
         . "sleep 5; cat >> '$log'; : > '$log.read'";
+}
+
+sub no_reader ($class, $log) { ": > '$log.open'; exec sleep 30" }
+
+# Start the program with a pipe that nobody reads, and return it as it ends.
+sub unread ($class, $server, $log) {
+    my $program =
+        $server->start_program(command => $class->piped_program($log));
+    $server->cmd('pipe-pane', '-t', $program->pane_id, $class->no_reader($log));
+    for (1 .. 600) {
+        last if -e "$log.end";
+        select undef, undef, undef, 0.05;
+    }
+    return $program;
 }
 
 sub logged ($class, $log) {

@@ -54,6 +54,22 @@ LibTmuxFixture->run(
         );
         T2->is($plain, 'unlimited',
             'an async run without a limit gives up on a pipe after a time');
+
+        # Nothing reads this pipe before the limit.
+        $sync->cmd('set-hook', '-gu', 'after-new-session');
+        my $unread = LibTmuxFixture->unread($sync, "$root/none");
+        my $from   = time;
+        my $stuck  = $async->wait_program(program => $unread, timeout => 3);
+        $loop->await($stuck);
+        T2->is(
+            [
+                $stuck->is_done ? $stuck->get->{exit_code} : $stuck->failure,
+                time - $from < 15
+            ],
+            [7, true],
+            'an async wait with a limit reports the exit it knows then'
+        );
+        $sync->close_program(program => $unread);
         $loop->await($async->close);
     },
     timeout => 5
