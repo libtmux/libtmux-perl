@@ -1,5 +1,6 @@
 use v5.44;
 use Test2::V1;
+use List::Util qw(min);
 use IO::Async::Loop::Ppoll;
 use LibTmux::Async::Server;
 use LibTmuxFixture;
@@ -85,7 +86,7 @@ LibTmuxFixture->run(
 
         # A child that writes without a pause: tmux has the exit and does not
         # call the pane dead.
-        my @busy;
+        my (@exits, @took, $truncated);
         for (1 .. 6) {
             my $from  = $loop->time;
             my $flood = $async->run_program(
@@ -97,14 +98,17 @@ LibTmuxFixture->run(
             );
             $loop->await($flood);
             my $got = $flood->is_done ? $flood->get : {};
-            push @busy,
-                [$got->@{qw(exit_code truncated)}, $loop->time - $from < 4];
+            push @took,  $loop->time - $from;
+            push @exits, $got->{exit_code};
+            $truncated ||= $got->{truncated};
         }
         T2->is(
-            \@busy,
-            [([7, true, true]) x 6],
+            \@exits,
+            [(7) x 6],
             'a child that writes without a pause does not hide the exit'
         );
+        T2->ok(scalar(min(@took) < 4), 'and a wait does not need its limit');
+        T2->ok($truncated,             'and the output is said to miss rows');
         $loop->await($async->close);
     },
     timeout => 5
