@@ -206,9 +206,12 @@ sub user_hooks ($server, $keep) {
     for my $does (sort keys %body) {
         my %exit;
         my %hook = (
-            'after-new-window'      => [session => $keep],
-            'after-new-session'     => [],
-            'after-set-option'      => [],
+            'after-new-window'  => [session => $keep],
+            'after-new-session' => [],
+            'after-set-option'  => [],
+
+            # Runs between the program and the answers that follow it.
+            'after-set-hook'        => [],
             'after-kill-pane'       => [],
             'after-display-message' => [],
 
@@ -216,7 +219,8 @@ sub user_hooks ($server, $keep) {
             'after-capture-pane' => []
         );
         for my $hook (sort keys %hook) {
-            $server->cmd('set-hook', '-g', $hook, $body{$does});
+            outcome(
+                sub { $server->cmd('set-hook', '-g', $hook, $body{$does}) });
             $exit{$hook} = outcome(
                 sub {
                     $server->run_program(@exits, $hook{$hook}->@*)->{exit_code};
@@ -480,6 +484,13 @@ sub respawned ($server, $root, $version) {
     T2->is(outcome(sub { $server->terminate_program(program => $ended) }),
         false, 'terminate signals nothing after the program ended');
     $refused->($ended, 'exited');
+
+    if ($server->at_least($version, '3.8')) {
+        my $emptied = $server->start_program(@$exits);
+        $server->wait_program(program => $emptied, timeout => 10);
+        $server->cmd('respawn-pane', '-k', '-E', '-t', $emptied->pane_id);
+        $refused->($emptied, 'is an empty pane');
+    }
 
     my ($program, $pid) = deaf_program($server, "$root/replaced", $version);
     $other->($program, '/bin/sleep', '120');
