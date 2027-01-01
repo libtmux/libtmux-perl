@@ -9,7 +9,7 @@ LibTmuxFixture->run(
     sub ($sync, $root) {
         my $keep = $sync->new_session(
             name    => 'keep',
-            command => ['/bin/sleep', '120']
+            command => ['/bin/sleep', '600']
         );
         my $loop  = IO::Async::Loop::Ppoll->new;
         my $async = LibTmux::Async::Server->new(

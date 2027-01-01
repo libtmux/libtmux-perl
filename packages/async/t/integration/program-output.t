@@ -11,7 +11,7 @@ LibTmuxFixture->run(
     sub ($sync, $root) {
         $sync->new_session(
             name    => 'keep',
-            command => ['/bin/sleep', '120']
+            command => ['/bin/sleep', '600']
         );
         my $version =
             $sync->cmd('display-message', '-p', '#{version}')->stdout =~

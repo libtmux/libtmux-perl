@@ -18,7 +18,7 @@ LibTmuxFixture->run(
         };
         $server->new_session(
             name    => $_,
-            command => ['/bin/sleep', '120']
+            command => ['/bin/sleep', '600']
         ) for qw(one two);
         my $version =
             $server->cmd('display-message', '-p', '#{version}')->stdout =~

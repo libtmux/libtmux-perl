@@ -8,7 +8,7 @@ use LibTmuxFixture;
 # does, here for a deadline, a cancelled Future and a closed facade.
 LibTmuxFixture->run(
     sub ($sync, $root) {
-        $sync->new_session(name => $_, command => ['/bin/sleep', '120'])
+        $sync->new_session(name => $_, command => ['/bin/sleep', '600'])
             for qw(one two);
         my $version =
             $sync->cmd('display-message', '-p', '#{version}')->stdout =~
