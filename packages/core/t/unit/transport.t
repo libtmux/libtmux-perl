@@ -251,7 +251,7 @@ close $wire_handle;
 waitpid($corrupt->pid, 0);
 my $record = JSON::PP->new->utf8->decode($wire);
 $record->{stdout} = '***';
-$corrupt->consume(JSON::PP->new->utf8->encode($record));
+$corrupt->consume(JSON::PP->new->utf8->encode($record) . "\n");
 throws(sub { $corrupt->finish }, 'Transport');
 
 T2->done_testing;

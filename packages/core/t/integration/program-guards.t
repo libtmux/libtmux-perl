@@ -775,6 +775,47 @@ sub dying_handlers ($server) {
     }
 }
 
+# A signal handler of the caller's dies while the library reads what tmux
+# answered, where an error of its own means another thing, or where Perl drops
+# the exception.
+sub dying_waits ($server) {
+    my %place = (
+        'a row is decoded' => 'LibTmux::Codec::_unescape',
+        'a result is read' => 'LibTmux::ProcessJob::decode_base64',
+        'a job is dropped' => 'LibTmux::ProcessJob::DESTROY'
+    );
+    my $program = $server->start_program(command => ['/bin/sleep', '120']);
+    my %call    = (
+        wait_program => sub { $server->wait_program(@_, timeout => 20) },
+        poll_program => sub { $server->poll_program(@_) },
+    );
+    for my $name (sort keys %call) {
+        for my $where (sort keys %place) {
+
+            # No method without a wait can tell.
+            next if $name ne 'wait_program' && $where eq 'a job is dropped';
+            my $reached = 0;
+            local $SIG{USR1}     = sub { die "the handler\n" };
+            local $SIG{__WARN__} = sub { };
+            no strict 'refs';
+            no warnings 'redefine';
+            my $real = \&{$place{$where}};
+            local *{$place{$where}} = sub {
+                kill USR1 => $$ if ++$reached == 2;
+                return $real->(@_);
+            };
+            my $began = time;
+            my $told  = outcome(sub { $call{$name}->(program => $program) });
+            T2->is(
+                [$told,           time - $began < 10],
+                ["the handler\n", true],
+                "$name ends when a handler dies as $where"
+            );
+        }
+    }
+    $server->close_program(program => $program);
+}
+
 # A terminal interrupts the process group of a run, and with it what the
 # library uses to start tmux.
 sub interrupted_group ($server, $root) {
@@ -820,6 +861,7 @@ LibTmuxFixture->run(
         cancelled_late($server);
         shielded_commands($server);
         dying_handlers($server);
+        dying_waits($server);
         interrupted_group($server, $root);
         user_hooks($server, $keep);
         older_daemon($server, $version);

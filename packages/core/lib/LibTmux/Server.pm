@@ -191,7 +191,10 @@ my $ATTEMPTS = 10;
 sub _whole ($line, @fields) {
     my $rows;
     try { $rows = LibTmux::Codec->decode($line, scalar @fields) }
-    catch ($error) { return undef }
+    catch ($error) {
+        return undef if blessed($error) && $error->isa('LibTmux::X::Codec');
+        die $error;
+    }
     return undef unless @$rows == 1 && length $rows->[0][-1];
     my %row;
     @row{@fields} = $rows->[0]->@*;
@@ -1841,26 +1844,33 @@ sub _blocked ($signals, $code) {
 # until the end: Perl runs handlers also while it sets another one, so changing
 # them in between would let a second signal through. A signal that was still
 # held at the end is sent again.
+#
+# The exception of a handler can be lost on its way, as Perl only warns about one
+# that leaves a destructor. So it is kept, and thrown again when the handlers
+# are held back, or as soon as the code they run beside asks for it.
 sub _hold ($code) {
     my $handlers = _handlers();
     my $signals =
         POSIX::SigSet->new(map { $_->{number} } values %$handlers);
     my $open = false;
-    my %held;
+    my (%held, $died);
     my $answer = sub ($name, @more) {
         if (!$open) { $held{$name} = true; return }
         try { $handlers->{$name}{code}->($name, @more) }
-        catch ($error) { $open = false; die $error }
+        catch ($error) { $open = false; $died //= [$error]; die $error }
     };
-    my $let = sub ($run = sub { }) {
-        my $value;
+    my $check = sub { die $died->[0] if $died };
+    my $let   = sub ($run = sub { }) {
+        my ($value, $error, $failed);
         try {
             $open = true;
             for my $name (keys %held) { delete $held{$name}; $answer->($name) }
-            $value = $run->();
+            $value = $run->($check);
         }
-        catch ($error) { $open = false; die $error }
+        catch ($caught) { $failed = true; $error = $caught }
         $open = false;
+        $check->();
+        die $error if $failed;
         return $value;
     };
     _blocked(
@@ -1925,10 +1935,19 @@ sub poll_program ($self, %args) {
 
 sub wait_program ($self, %args) {
     $self->_validate_options('wait_program', \%args);
+    return _hold(
+        sub ($let) {
+            $let->(sub ($check) { $self->_wait($check, %args) });
+        }
+    );
+}
+
+sub _wait ($self, $check, %args) {
     my $deadline = exists $args{timeout} ? _now() + $args{timeout} : undef;
     my $pause    = 0.01;
     my ($ended, $known);
     while (true) {
+        $check->();
         my $row;
         try {
             $ended = $self->_run(
@@ -2170,6 +2189,10 @@ and checked commands propagate typed L<LibTmux::X> failures, including missing
 executables, absent daemons, vanished targets, stale handles, codec errors,
 timeouts, and output limits. Failures never become empty selections. Cancellation
 or a timeout after dispatch does not prove nonexecution or roll back effects.
+
+An exception that a signal handler of yours throws during a call is rethrown as
+it is. Perl drops one that arrives while a destructor runs, and warns about it;
+L</wait_program> and L</run_program> rethrow that one too.
 
 =head1 METHODS
 
@@ -2621,6 +2644,9 @@ While a C<pipe-pane> is open on the pane, the wait gives it until C<timeout>, or
 tmux drops what it has not read by then when the pane is removed. A child that
 keeps the terminal open delays the wait for as long, since tmux does not show
 which of the two it waits for.
+
+An exception from a signal handler of yours ends the wait and is rethrown.
+C<%SIG> holds another handler meanwhile, as L</run_program> describes.
 
     my $exit = $server->wait_program(program => $program, timeout => 60);
 

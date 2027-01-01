@@ -58,7 +58,9 @@ sub start ($class, %input) {
                     {type => $type, message => "$error", dispatched => false}
             };
         }
-        my $wire   = JSON::PP->new->utf8->encode($record);
+
+        # The newline shows that the record is whole. None comes before it.
+        my $wire   = JSON::PP->new->utf8->encode($record) . "\n";
         my $offset = 0;
         while ($offset < length($wire)) {
             my $n =
@@ -156,10 +158,14 @@ sub finish ($self) {
         close $fh if $fh && defined fileno($fh);
     }
     delete $active{refaddr $self};
-    my $record;
     try {
-        $record = JSON::PP->new->utf8->max_size($self->{max_wire})
-            ->decode(delete $self->{wire});
+        my $wire = delete $self->{wire};
+        LibTmux::X::Transport->throw(
+            message    => 'supervisor exited without a valid result',
+            dispatched => true
+        ) unless $wire =~ /\n\z/;
+        my $record =
+            JSON::PP->new->utf8->max_size($self->{max_wire})->decode($wire);
         LibTmux::X::Transport->throw(
             message    => 'invalid supervisor result',
             dispatched => true
@@ -205,14 +211,10 @@ sub finish ($self) {
         }
     }
     catch ($error) {
-        $self->{error} =
-            Scalar::Util::blessed($error) && $error->isa('LibTmux::X')
-            ? $error
-            : LibTmux::X::Transport->new(
-            message    => 'supervisor exited without a valid result',
-            dispatched => true
-            );
-        die $self->{error};
+
+        # It can be the exception of a signal handler of the caller's.
+        $self->{error} = $error;
+        die $error;
     }
     return $self->{result};
 }
