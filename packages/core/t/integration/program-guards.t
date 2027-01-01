@@ -447,6 +447,33 @@ sub respawned ($server, $root, $version) {
         $server->wait_program(program => $emptied, timeout => 10);
         $server->cmd('respawn-pane', '-k', '-E', '-t', $emptied->pane_id);
         $refused->($emptied, 'is an empty pane');
+
+        # tmux runs no hook for what a pane-died hook does, so nothing marks
+        # the panes that one empties.
+        my $hooked = sub ($program, $dies) {
+            $server->cmd('set-option', '-g', '@emptied', '0');
+            $server->cmd('set-hook', '-g', 'pane-died',
+                      'respawn-pane -k -E -t '
+                    . $program->pane_id
+                    . ' ; set-option -g @emptied 1');
+            $dies->();
+            eventually(sub { asked($server, $program, '#{@emptied}') eq '1' },
+                'the pane-died hook');
+            $server->cmd('set-hook', '-gu', 'pane-died');
+        };
+        my $stopped = $server->start_program(command => ['/bin/sleep', '120']);
+        $hooked->(
+            $stopped, sub { $server->terminate_program(program => $stopped) }
+        );
+        $refused->($stopped, 'is a pane a hook emptied');
+
+        # tmux 3.8 itself shows no sign of this one.
+        if ($server->at_least($version, '3.8a')) {
+            my ($deaf, $pid) = deaf_program($server, "$root/emptied", $version);
+            $hooked->($deaf, sub { $server->run_program(@$exits) });
+            $refused->($deaf, 'is a pane emptied while the program runs');
+            kill 'KILL', $pid;
+        }
     }
 
     my ($program, $pid) = deaf_program($server, "$root/replaced", $version);

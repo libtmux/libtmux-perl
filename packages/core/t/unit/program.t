@@ -70,7 +70,8 @@ sub start ($binary, $daemon, %args) {
         session_id  => '$0',
         window_id   => '@0',
         pane_id     => '%0',
-        pane_pid    => delete $args{pane_pid} // 789
+        pane_pid    => delete $args{pane_pid} // 789,
+        pane_tty    => '/dev/pts/1'
     );
     my (@sent, $value, $error);
     my $fake = LibTmux::Server->new(
@@ -264,6 +265,7 @@ sub handled ($name, $daemon, %pane) {
         version          => $daemon,
         pane_id          => '%0',
         pane_pid         => $pane{pid}    // $$,
+        pane_tty         => $pane{tty}    // '/dev/pts/1',
         pane_dead        => $pane{dead}   // '0',
         pane_dead_status => $pane{status} // ''
     );
@@ -320,6 +322,30 @@ T2->is(
     [false,            0],
     'terminate leaves a process that started at another time alone'
 );
+
+# Only tmux from 3.8a clears the terminal name of a pane it empties. Before, a
+# program that is gone while tmux reports neither its process nor its end has
+# left the pane.
+my $gone_before = handle(started => $handle->{process}{started} - 1);
+for my $case (
+    ['whose pane has no terminal', 1, '3.8b', tty => ''],
+    [
+        'that ended unseen', 1, '3.8',
+        pid     => '',
+        program => $gone_before
+    ],
+    ['that closed its terminal',         0, '3.8', pid     => ''],
+    ['whose terminal another one holds', 0, '3.8', program => $gone_before]
+    )
+{
+    my ($which, $stale, @pane) = @$case;
+    my $attempt = handled('poll_program', @pane);
+    T2->is(
+        [ref($attempt->{error}),                     $attempt->{value}],
+        [$stale ? 'LibTmux::X::StaleReference' : '', undef],
+        "poll_program of a program $which"
+    );
+}
 my $unseen =
     handled('terminate_program', '3.7', program => handle(started => undef));
 T2->ok(

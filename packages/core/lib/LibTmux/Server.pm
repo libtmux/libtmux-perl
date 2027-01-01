@@ -623,9 +623,15 @@ sub _supported ($self, $version, @keys) {
 # https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585
 sub _program_op ($self, $program, @tokens) {
     my @fields = (
-        qw(socket_path pid start_time version pane_id pane_pid),
-        '@libtmux_respawned', @tokens, 'pid'
+        qw(socket_path pid start_time version pane_id pane_pid pane_tty),
+        qw(@libtmux_respawned pane_dead),
+        @tokens, 'pid'
     );
+
+    # tmux learns how a process ended as it reaps it. So a pane that held one
+    # gone before this read reports an end, unless it was respawned since.
+    # https://github.com/tmux/tmux/blob/3.8/server.c#L467-L515
+    my $gone = LibTmux::Program::_reaped($program->{process});
     return $self->_record_op($program->pane_id, \@fields)->then(
         sub ($row) {
             $self->_supported($row->{version}, 'program_owned');
@@ -638,24 +644,32 @@ sub _program_op ($self, $program, @tokens) {
             LibTmux::X::NoSuchTarget->throw(
                 message => 'program pane no longer exists')
                 unless $row->{pane_id} eq $program->pane_id;
-            $row->{respawned} = _respawned($row, $program->{process}{id} // '');
+            $row->{respawned} = _respawned($row, $program->{process}{id} // '')
+                || $gone && !length $row->{pane_pid} && !$row->{pane_dead};
             return $row;
         }
     );
 }
 
+# From 3.8a a pane emptied with respawn-pane -E has no terminal; a program that
+# closed its own leaves the name.
+# https://github.com/tmux/tmux/blob/3.8a/spawn.c#L458-L466
 sub _respawned ($row, $id) {
+    return true unless length $row->{pane_tty};
     return $row->{pane_pid} ne $id if length $row->{pane_pid};
     return length $row->{'@libtmux_respawned'};
 }
 
 sub _own_row ($row) {
     LibTmux::X::StaleReference->throw(
-        message   => 'program pane was respawned with another process',
+        message => 'program pane was respawned and no longer holds the program',
         respawned => true
     ) if $row->{respawned};
     return $row;
 }
+
+# What tells one holder of a pane from the next.
+my @HOLDER = qw(start_time pane_pid pane_tty @libtmux_respawned);
 
 # tmux has no such command: a call that reaches it fails there, before the
 # commands that follow.
@@ -697,12 +711,8 @@ sub _held_op ($self, $program, $commands) {
             $self->_program_op($program)->then(\&_own_row)->then(
                 sub ($row) {
                     $self->_chain_op(
-                        _guard(
-                            $program->pane_id, $row,
-                            qw(pid start_time pane_pid @libtmux_respawned)
-                        ),
-                        $commands->()
-                    );
+                        _guard($program->pane_id, $row, 'pid', @HOLDER),
+                        $commands->());
                 }
             );
         }
@@ -884,7 +894,7 @@ sub _undo_op ($self, $placed, $error, $id = undef) {
     # Another daemon answers now, or somebody else respawned the pane.
     $fail->() if blessed($error) && $error->isa('LibTmux::X::StaleReference');
     my $pane = $placed->{pane_id};
-    my @held = qw(start_time pane_pid @libtmux_respawned pid);
+    my @held = (@HOLDER, 'pid');
     return $self->_guarded_op(
         sub {
             $self->_record_op($pane, \@held)->then(
@@ -1272,7 +1282,7 @@ sub _prepare ($self, $name, %args) {
     if ($name eq 'start_program') { return $self->_start_program_op(%args) }
     if ($name eq 'poll_program') {
         return $self->_program_op($args{program},
-            qw(pane_dead pane_dead_status pane_dead_signal))
+            qw(pane_dead_status pane_dead_signal))
             ->then(\&_own_row)
             ->then(\&LibTmux::Program::_exit);
     }
@@ -1291,7 +1301,7 @@ sub _prepare ($self, $name, %args) {
             unless $signal && defined $known;
         my $process = $args{program}->{process};
         return $self->_program_op($args{program},
-            qw(pane_dead pane_dead_status pane_dead_signal))->then(
+            qw(pane_dead_status pane_dead_signal))->then(
             sub ($row) {
                 return false
                     if !$row->{respawned} && LibTmux::Program::_exit($row);
@@ -2300,18 +2310,20 @@ L<LibTmux::X/Unsupported>, here and in every method that takes a
 L<LibTmux::Program>, and the pane is left as it was.
 
 A pane in which somebody else ran C<respawn-pane> holds another process, whose
-exit is not the program's. This method, L</wait_program>, L</capture_program>
-and L</close_program> then throw L<LibTmux::X/StaleReference> and leave the
-pane alone. tmux 3.7 keeps the ID of the last process, which shows it. tmux
-3.8 forgets the ID when the process ends
-(L<format.c|https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585>), so
-there L</start_program> sets a C<pane-created> hook on the pane, which a
+exit is not the program's, or none after C<respawn-pane -E>. This method,
+L</wait_program>, L</capture_program> and L</close_program> then throw
+L<LibTmux::X/StaleReference> and leave the pane alone. tmux 3.7 keeps the ID of
+the last process, which shows it. From 3.8 tmux forgets the ID when the process
+ends (L<format.c|https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585>),
+so there L</start_program> sets a C<pane-created> hook on the pane, which a
 respawn runs and which takes the place of a global hook of that name for this
-pane. tmux runs no hook for a command that another hook runs
-(L<hooks.c|https://github.com/tmux/tmux/blob/3.8/hooks.c#L246-L248>). So one
-case stays open on 3.8: a hook of yours, such as C<pane-died>, respawns the
-pane, and the new process ends before the next read. Its exit is then reported
-as the program's.
+pane. tmux runs no hook for what a hook such as C<pane-died> does
+(L<hooks.c|https://github.com/tmux/tmux/blob/3.8/hooks.c#L246-L248>). When one
+of yours respawns the pane, the new process is noticed while it runs; if it
+ends before the next read, its exit is reported as the program's. When one
+empties the pane, that is noticed too, except on 3.8 itself while the program
+runs: the pane then still passes for the program's, and the end reported is
+the program's own.
 
     my $exit = $server->poll_program(program => $program);
 

@@ -61,6 +61,13 @@ sub _running ($recorded) {
         && $process->{state} !~ /[XxZ]/;
 }
 
+# Whether the daemon has reaped the process, where /proc can tell.
+sub _reaped ($recorded) {
+    return false unless defined $recorded->{started};
+    my $process = _process($recorded->{id}) // return true;
+    return $process->{started} ne $recorded->{started};
+}
+
 # Whether tmux can have dropped rows. A scroll that finds the history full
 # drops a tenth of it, and at least one row, and then adds one; nothing counts
 # what is gone. So a history shorter than that has lost none. A pane without
