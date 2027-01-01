@@ -5,6 +5,7 @@ use LibTmux::Server;
 use LibTmux::Async::Transport;
 use LibTmux::Async::X;
 use Future::Utils qw(repeat);
+use List::Util    qw(max min);
 
 sub new ($class, %args) {
     my %async;
@@ -245,10 +246,16 @@ sub wait_program ($self, %args) {
             my $loop  = $self->{loop};
             my $pause = 0;
             my ($row, $ended, $known);
-            my $exit = repeat {
+
+            # The limit counts after a read, so each wait reads once and no
+            # exit that a read has under way is lost.
+            my $limited  = exists $args{timeout};
+            my $deadline = $limited ? $loop->time + $args{timeout} : undef;
+            my $exit     = repeat {
+                my $left = $limited ? $deadline - $loop->time : $pause;
                 my $rest =
                       $pause
-                    ? $loop->delay_future(after => $pause)
+                    ? $loop->delay_future(after => max(0, min($pause, $left)))
                     : $loop->new_future->done;
                 $pause = $pause < 0.1 ? ($pause || 0.005) * 2 : 0.2;
                 $rest->then(
@@ -265,22 +272,16 @@ sub wait_program ($self, %args) {
             until => sub ($poll) {
                 return true if $poll->is_failed;
                 $ended = $poll->get // $ended;
-                return false unless $ended;
-                $known //= $loop->time;
-                return LibTmux::Program::_settled(
-                    $row,
-                    $loop->time - $known,
-                    exists $args{timeout}
-                );
+                my $now  = $loop->time;
+                my $late = $limited && $now >= $deadline;
+                return $late unless $ended;
+                $known //= $now;
+                return $late
+                    || LibTmux::Program::_settled($row, $now - $known,
+                    $limited);
             };
-            $exit = $exit->else(
-                sub (@failure) {
-                    $ended ? Future->done($ended) : Future->fail(@failure);
-                }
-            );
-            return $exit unless exists $args{timeout};
-            my $late = $loop->delay_future(after => $args{timeout})->then(
-                sub {
+            return $exit->then(
+                sub (@) {
                     return Future->done($ended) if $ended;
                     Future->fail(
                         LibTmux::X::Timeout->new(
@@ -288,9 +289,11 @@ sub wait_program ($self, %args) {
                                 'program still runs after the wait timeout'
                         )
                     );
+                },
+                sub (@failure) {
+                    $ended ? Future->done($ended) : Future->fail(@failure);
                 }
             );
-            return Future->wait_any($exit, $late);
         }
     );
 }
@@ -590,7 +593,8 @@ versionadded: 0.004
 See L<LibTmux::Server/wait_program> for arguments, returned value, and completion.
 The wait polls on loop timers, so other Futures on the loop keep running and
 other operations can start while it is pending. Cancelling the Future stops
-the wait and leaves the program running.
+the wait and leaves the program running. C<timeout> does not break off a read
+that is under way: the wait ends with that read, which a full queue delays.
 
 versionadded: 0.004
 

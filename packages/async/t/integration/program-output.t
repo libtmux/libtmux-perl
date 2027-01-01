@@ -79,6 +79,14 @@ LibTmuxFixture->run(
         );
         T2->is($known->($nothing, timeout => 0.45)->[0],
             7, 'an async wait whose time is over reports the exit it knows');
+        my $ended =
+            $sync->start_program(command => ['/bin/sh', '-c', 'exit 7']);
+        $sync->wait_program(program => $ended, timeout => 10);
+        my $short = $async->wait_program(program => $ended, timeout => 0.0001);
+        $loop->await($short);
+        T2->is($short->is_done ? $short->get->{exit_code} : $short->failure,
+            7, 'an async wait reads once however short its limit is');
+        $sync->close_program(program => $ended);
         my $kill = sub ($program, $reads) {
             $sync->kill_pane(pane => $program->pane_id) if $reads == 2;
         };
