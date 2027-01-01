@@ -151,6 +151,25 @@ T2->like($blocked[0], qr/\ASigBlk:\s+[0-9a-f]+\n\z/, 'a command has a mask');
 T2->is($blocked[1], $blocked[0],
     'and a shielded one has no other signals blocked');
 
+# A terminal interrupts the process group just before the command leaves it.
+{
+    my $leave = \&LibTmux::Transport::setpgid;
+    no warnings 'redefine';
+    local *LibTmux::Transport::setpgid = sub ($pid, $group) {
+        kill INT => $$ unless $pid;
+        return $leave->($pid, $group);
+    };
+    my $early = LibTmux::Transport->run(
+        argv     => ['/bin/echo', 'done'],
+        shielded => true
+    );
+    T2->is(
+        [$early->stdout, $early->signal],
+        ["done\n",       0],
+        'a shielded command drops an interrupt from before it left the group'
+    );
+}
+
 my $corrupt = LibTmux::Transport->start(argv => [$^X, '-e', 'print "bytes"']);
 my $wire_handle = $corrupt->take_result_handle;
 my $wire        = do { local $/; <$wire_handle> };

@@ -98,11 +98,11 @@ sub interrupted ($class, $ready, $code, @args) {
         POSIX::_exit(127);
     }
     my $began;
-    for (1 .. 3000) {
+    for (1 .. 15_000) {
         $began ||= $ready->();
         kill INT => -$pid if $began;
         return true if waitpid($pid, WNOHANG) == $pid;
-        select undef, undef, undef, 0.005;
+        select undef, undef, undef, 0.001;
     }
     kill KILL => -$pid;
     waitpid $pid, 0;

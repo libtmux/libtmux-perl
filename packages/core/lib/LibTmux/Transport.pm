@@ -152,10 +152,18 @@ sub _supervise ($args, $alive_r, $result_w) {
         close $args->{_cancel_r} if $args->{_cancel_r};
         my $fail =
             sub ($message) { syswrite($exec_w, 'E' . $message); _exit(127) };
-        POSIX::sigprocmask(SIG_SETMASK, $old)
-            // $fail->("restore program signal mask: $!");
         my $group = setpgid(0, 0);
         $fail->("setpgid: $!") unless defined($group) && $group == 0;
+
+        # A shielded command has left the group a terminal interrupts. What
+        # reached it before that is pending, and ignoring a signal drops it.
+        for my $name ($args->{shielded} ? qw(HUP INT QUIT TERM) : ()) {
+            my $was = $SIG{$name} // '';
+            $SIG{$name} = 'IGNORE';
+            $SIG{$name} = 'DEFAULT' unless $was eq 'IGNORE';
+        }
+        POSIX::sigprocmask(SIG_SETMASK, $old)
+            // $fail->("restore program signal mask: $!");
         syswrite($exec_w, 'G') == 1 or _exit(127);
         my $n;
         do { $n = sysread($go_r, my $unused, 1) }
