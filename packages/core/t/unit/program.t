@@ -44,6 +44,7 @@ sub row ($command, %value) {
         my ($print) = $command->[2] =~ /\Adisplay-message -p (\S+)\z/;
         return $command->[1] =~ / = '\Q$value{job}\E'\z/ ? "$print\n" : '';
     }
+    $value{pane_start_command} = "sh $command->[-1]";
     my ($format) = grep { /#\{s/ } @$command;
     return '' unless defined $format && $command->[0] ne 'if-shell';
     my @names;

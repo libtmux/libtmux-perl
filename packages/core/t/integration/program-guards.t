@@ -99,6 +99,41 @@ sub cut_answers ($server, $keep) {
         );
     }
 
+    # A hook of the user's prints the library's row once more, for a pane of the
+    # user's. tmux names the format of the command in a variable.
+    for my $create (sort keys %place) {
+        $server->cmd('set-hook', '-g', "after-$create",
+            q(display-message -p -t keep: '#{E:hook_flag_F}'));
+        my @copied;
+        my $exit = answered(
+            sub ($argv, $send) {
+                my $result = $send->();
+                return $result unless sends($argv, $create);
+                (undef, @copied) = split /^/, $result->stdout;
+                return bless {
+                    %$result,
+                    stdout => join '',
+                    "\t\n", @copied
+                    },
+                    ref $result;
+            },
+            sub {
+                outcome(
+                    sub {
+                        $server->run_program(@exits, $place{$create}->@*)
+                            ->{exit_code};
+                    }
+                );
+            }
+        );
+        $server->cmd('set-hook', '-gu', "after-$create");
+        T2->is(
+            [$exit, scalar @copied, holders($server)],
+            [7,     1,              $before],
+            "and takes no other pane that follows a cut $create receipt"
+        );
+    }
+
     for my $hook (false, true) {
         $server->cmd('set-hook', '-g',
             'after-display-message', 'run-shell "exit 1"')
@@ -228,6 +263,32 @@ sub user_hooks ($server, $keep) {
         'and closing the program leaves that pane'
     );
     $server->cmd('kill-pane', '-t', (split ' ', $left[0])[0]);
+}
+
+# tmux creates no pane, and a hook of the user's prints the row the library asked
+# for, of a pane of the user's.
+sub refused_create ($server) {
+    my $before = holders($server);
+    for my $hook (false, true) {
+        $server->cmd('set-hook', '-g', 'command-error',
+            q(display-message -p -t keep: '#{E:hook_flag_F}'))
+            if $hook;
+        my $told = outcome(
+            sub {
+                $server->start_program(
+                    command => ['/bin/sleep', '120'],
+                    width   => 100_000
+                );
+            }
+        );
+        $server->cmd('set-hook', '-gu', 'command-error') if $hook;
+        T2->is(
+            [$told,                                  holders($server)],
+            ['LibTmux::X::Command: width too large', $before],
+            'a start that tmux refuses says why'
+                . ($hook ? ', also when a hook prints a row' : '')
+        );
+    }
 }
 
 # An older daemon answers from the call that creates the pane on.
@@ -879,6 +940,7 @@ LibTmuxFixture->run(
         dying_waits($server);
         interrupted_group($server, $root);
         user_hooks($server, $keep);
+        refused_create($server);
         older_daemon($server, $version);
         other_daemons();
     },

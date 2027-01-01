@@ -862,27 +862,37 @@ sub _program_command ($argv, $environment) {
 }
 
 my @PLACED = qw(socket_path pid start_time version
-    session_id window_id pane_id pane_pid);
+    session_id window_id pane_id pane_pid pane_start_command pid);
+
+# The handle on the placeholder that was started with this mark, if a row of the
+# text is about it. A hook of the user's can print one about another pane.
+sub _marked ($text, $mark) {
+    for my $line (split /^/, $text) {
+        my $row = _whole($line, @PLACED);
+        return _placeholder($row, $mark)
+            if $row && $row->{pane_start_command} =~ / \Q$mark\E\z/;
+    }
+    return undef;
+}
 
 # Find the pane whose placeholder was started with this mark.
 sub _marked_op ($self, $mark, $left = $ATTEMPTS) {
-    my @fields = (@PLACED, 'pane_start_command', 'pid');
     return $self->_reply_op(
         $self->_cmd_op(
-            ['list-panes', '-a', '-F', LibTmux::Codec->format(@fields)]
+            ['list-panes', '-a', '-F', LibTmux::Codec->format(@PLACED)]
         )
     )->then(
         sub ($reply) {
-            my $cut = false;
-            for my $line (split /^/, $reply->{text}) {
-                my $row = _whole($line, @fields);
-                return _placeholder($row, $mark)
-                    if $row && $row->{pane_start_command} =~ / \Q$mark\E\z/;
-                $cut ||= !$row;
-            }
+            my $holder = _marked($reply->{text}, $mark);
+            return $holder if $holder;
+            my $cut = grep { !_whole($_, @PLACED) } split /^/, $reply->{text};
             return $self->_marked_op($mark, $left - 1) if $cut && $left > 1;
-            LibTmux::X::Codec->throw(message =>
-'tmux cut the program receipt off and no pane bears its mark'
+            LibTmux::X::Codec->throw(
+                message =>
+                    'tmux did not say which pane it created for the program'
+                    . (
+                    $cut ? "; one whose command ends in $mark can be left" : ''
+                    )
             );
         }
     );
@@ -895,8 +905,7 @@ sub _mark () { return join '-', 'libtmux', $$, int(time), int rand 2**32 }
 # on that.
 sub _place_op ($self, $args, $stop) {
     my $mark   = _mark();
-    my @fields = (@PLACED, 'pid');
-    my @create = ('-d', '-P', '-F', LibTmux::Codec->format(@fields));
+    my @create = ('-d', '-P', '-F', LibTmux::Codec->format(@PLACED));
     my @wait   = ('--', '/bin/sh', '-c', 'read -r line', $mark);
     my @size =
         map { exists $args->{$_->[1]} ? ($_->[0], $args->{$_->[1]}) : () }
@@ -947,9 +956,8 @@ sub _place_op ($self, $args, $stop) {
     );
     return $self->_reply_op($create)->then(
         sub ($reply) {
-            my $row = _first_whole($reply->{text}, @fields);
-            return _placeholder($row, $mark) if $row;
-            return $self->_marked_op($mark)
+            return _marked($reply->{text}, $mark)
+                // $self->_marked_op($mark)
                 ->catch(sub ($error) { die $reply->{error} // $error });
         }
     )->catch(
@@ -2545,7 +2553,11 @@ of the tmux command that starts it, so this host's process list shows the
 values while that command runs. tmux keeps the arguments of the process it
 starts as long as the pane exists, in C<#{pane_start_command}> and in the pane
 option C<@libtmux_program> this method sets: those are the program's own, and
-also the pairs where C<env> starts it. Do not pass a secret this way.
+also the pairs where C<env> starts it. tmux also keeps every command in its
+message log, so C<tmux show-messages> shows the values of C<environment> and the
+arguments of the program, also after the pane is closed, until C<message-limit>
+newer messages have replaced them or the server ends. Do not pass a secret this
+way.
 
 A program that cannot be executed does not fail the start; it reads as a
 program that exited. Where tmux executes it, L</wait_program> returns
