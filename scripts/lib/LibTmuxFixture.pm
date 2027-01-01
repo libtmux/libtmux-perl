@@ -85,6 +85,33 @@ sub program_calls ($class, $server) {
     );
 }
 
+# A program that prints more than a pipe of the kernel holds and then exits
+# with 7, a pipe-pane command that starts to read five seconds after that, and
+# the number of rows in the log once it has read all.
+use constant PIPED_ROWS => 20_000;
+
+sub piped_program ($class, $log) {
+    return [
+        '/bin/sh', '-c',       'sleep 0.3; seq 1 "$1"; : > "$2"; exit 7',
+        'sh',      PIPED_ROWS, "$log.end"
+    ];
+}
+
+sub late_reader ($class, $log) {
+    return "until test -e '$log.end'; do sleep 0.05; done; "
+        . "sleep 5; cat >> '$log'; : > '$log.read'";
+}
+
+sub logged ($class, $log) {
+    for (1 .. 600) {
+        last if -e "$log.read";
+        select undef, undef, undef, 0.05;
+    }
+    return 'the reader did not end' unless -e "$log.read";
+    open my $in, '<', $log or die "$log: $!\n";
+    return scalar(() = <$in>);
+}
+
 # Put a readlink of our own before the others in the PATH of the jobs tmux runs.
 # It runs the shell code given and says when it starts and ends. Return code
 # that waits for either, and whether it came.

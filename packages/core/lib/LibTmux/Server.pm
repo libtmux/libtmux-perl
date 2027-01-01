@@ -633,7 +633,7 @@ sub _program_op ($self, $program, $any_release = false) {
     my $own    = $program->{own};
     my @fields = (
         qw(socket_path pid start_time version pane_id pane_pid pane_tty),
-        $own, qw(pane_dead pane_dead_status pane_dead_signal pid)
+        $own, qw(pane_dead pane_dead_status pane_dead_signal pane_pipe pid)
     );
 
     # tmux learns how a process ended as it reaps it. So a pane that held one
@@ -1357,8 +1357,9 @@ sub _prepare ($self, $name, %args) {
         return $self->_program_op($args{program})->then(\&_own_row)->then(
             sub ($row) {
 
-                # Tells a wait that the terminal closed, so all output is in.
-                $args{-closed}->$* = $row->{pane_dead} if $args{-closed};
+                # Tells a wait how long output can still come.
+                $args{-settle}->$* = LibTmux::Program::_settle($row)
+                    if $args{-settle};
                 return LibTmux::Program::_exit($row);
             }
         );
@@ -1908,15 +1909,15 @@ sub wait_program ($self, %args) {
     $self->_validate_options('wait_program', \%args);
     my $deadline = exists $args{timeout} ? _now() + $args{timeout} : undef;
     my $pause    = 0.01;
-    my ($ended, $settled);
+    my ($ended, $known);
     while (true) {
-        my $closed;
+        my $settle;
         try {
             $ended = $self->_run(
                 $self->_operation(
                     'poll_program',
                     {program => $args{program}},
-                    -closed => \$closed
+                    -settle => \$settle
                 )
             ) // $ended;
         }
@@ -1926,8 +1927,8 @@ sub wait_program ($self, %args) {
         }
         my $now  = _now();
         my $late = defined $deadline && $now >= $deadline;
-        $settled //= $now + LibTmux::Program::SETTLE if $ended;
-        return $ended if $ended && ($closed || $late || $now >= $settled);
+        $known //= $now if $ended;
+        return $ended   if $ended && ($late || $now >= $known + $settle);
         LibTmux::X::Timeout->throw(
             message => 'program still runs after the wait timeout')
             if $late;
@@ -2590,6 +2591,10 @@ a second after it saw the exit, or at C<timeout>: a child of the program can
 keep the terminal open for as long as it runs. Under heavy load the end of the
 output can arrive later still.
 
+While a C<pipe-pane> is open on the pane, the wait gives it up to 30 seconds
+after the exit, or until C<timeout>, to read the rest of the output. tmux drops
+what it has not read by then when the pane is removed.
+
     my $exit = $server->wait_program(program => $program, timeout => 60);
 
 versionadded: 0.004
@@ -2706,6 +2711,9 @@ keeps running without a terminal, and nothing here reports it. To be sure a
 program is gone, call L</terminate_program> with C<signal =E<gt> 'KILL'> and
 then L</wait_program> before closing. This holds for a program that has closed
 its terminal too.
+
+Removing the pane also drops the output that a C<pipe-pane> on it has not read
+yet, which cuts a log. L</wait_program> gives the pipe time.
 
 A pane that somebody else respawned is not removed and throws
 L<LibTmux::X/StaleReference>, as L</poll_program> describes.

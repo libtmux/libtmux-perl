@@ -55,7 +55,9 @@ LibTmuxFixture->run(
             local *LibTmux::Async::Server::_submit = sub ($self, $name, %to) {
                 $hook->($program, ++$reads);
                 my $read = $self->$submit($name, %to);
-                $read->on_done(sub ($exit) { $to{-closed}->$* = false });
+                $read->on_done(
+                    sub ($exit) { $to{-settle}->$* = LibTmux::Program::SETTLE }
+                );
                 return $read;
             };
             my $wait = $async->wait_program(program => $program, %args);

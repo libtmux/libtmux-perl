@@ -469,6 +469,17 @@ T2->is(
     'a signal number and a signal name in either case are the same signal'
 );
 T2->is(
+    [
+        map { LibTmux::Program::_settle($_) } (
+            {pane_dead => '1', pane_pipe => '1'},
+            {pane_dead => '0', pane_pipe => '0'},
+            {pane_dead => '0', pane_pipe => '1'}
+        )
+    ],
+    [0, 0.5, 30],
+    'a wait looks on for a terminal, and longer for a pipe'
+);
+T2->is(
     [map { (LibTmux::Program::_signal($_))[0] } qw(CLD IOT POLL)],
     [map { (LibTmux::Program::_signal($_))[0] } qw(CHLD ABRT IO)],
     'two names of one signal have one number'

@@ -22,11 +22,18 @@ sub _signal ($text) {
     return ($number{$name}, $name);
 }
 
-# How long a wait gives tmux to read what an ended program left in its terminal.
-# A child of the program can keep that open, and tmux then never calls the pane
-# dead, though it has the status.
+# How long a wait looks on once tmux has the status, until it calls the pane
+# dead. It does that when it has read the terminal empty, which a child of the
+# program can put off for as long as it lives, and when a pipe-pane has read all
+# output. Removing the pane drops what such a pipe has not read, so that gets
+# more time.
 # https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384
-use constant SETTLE => 0.5;
+use constant {SETTLE => 0.5, PIPED => 30};
+
+sub _settle ($row) {
+    return 0 if $row->{pane_dead};
+    return $row->{pane_pipe} ? PIPED : SETTLE;
+}
 
 sub _exit ($row) {
     my ($status, $signal) = $row->@{qw(pane_dead_status pane_dead_signal)};
