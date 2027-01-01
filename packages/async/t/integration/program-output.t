@@ -1,6 +1,5 @@
 use v5.44;
 use Test2::V1;
-use List::Util qw(min);
 use IO::Async::Loop::Ppoll;
 use LibTmux::Async::Server;
 use LibTmuxFixture;
@@ -98,29 +97,35 @@ LibTmuxFixture->run(
 
         # A child that writes without a pause: tmux has the exit and does not
         # call the pane dead.
-        my (@exits, @took, $truncated);
-        for (1 .. 6) {
-            my $from  = $loop->time;
-            my $flood = $async->run_program(
+        my $flood = sub ($child, $limit) {
+            my $run = $async->run_program(
                 command => [
                     '/bin/sh', '-c',
-                    'timeout -s KILL 8 yes bg & sleep 0.3; exit 7'
+                    "timeout -s KILL $child yes bg & sleep 0.3; exit 7"
                 ],
-                timeout => 5
+                timeout => $limit
             );
-            $loop->await($flood);
-            my $got = $flood->is_done ? $flood->get : {};
-            push @took,  $loop->time - $from;
-            push @exits, $got->{exit_code};
-            $truncated ||= $got->{truncated};
+            $loop->await($run);
+            return $run->is_done ? $run->get : {};
+        };
+        my (@exits, $truncated);
+        for (1 .. 6) {
+            my $run = $flood->(8, 5);
+            push @exits, $run->{exit_code};
+            $truncated ||= $run->{truncated};
         }
         T2->is(
             \@exits,
             [(7) x 6],
             'a child that writes without a pause does not hide the exit'
         );
-        T2->ok(scalar(min(@took) < 4), 'and a wait does not need its limit');
-        T2->ok($truncated,             'and the output is said to miss rows');
+        T2->ok($truncated, 'and the output is said to miss rows');
+
+        # The limit is far off, so that a busy machine does not come near it.
+        my $from = time;
+        my $run  = $flood->(60, 50);
+        T2->is([$run->{exit_code}, time - $from < 30],
+            [7, true], 'and a wait does not need its limit');
         $loop->await($async->close);
     },
     timeout => 5

@@ -1,6 +1,5 @@
 use v5.44;
 use Test2::V1;
-use List::Util qw(min);
 use LibTmuxFixture;
 
 my @drawn = LibTmuxFixture->drawn;
@@ -38,15 +37,13 @@ sub left_children ($server) {
 # pauses on a busy machine as the program ends loses its terminal, so not every
 # run has to miss rows.
 sub busy_children ($server) {
-    my (@exits, @took, $truncated);
+    my (@exits, $truncated);
     for (1 .. 6) {
-        my $from = time;
-        my $run  = ran(
+        my $run = ran(
             $server,
             'timeout -s KILL 8 yes bg & sleep 0.3; exit 7',
             timeout => 5
         );
-        push @took,  time - $from;
         push @exits, $run->{exit_code};
         $truncated ||= $run->{truncated};
     }
@@ -55,8 +52,17 @@ sub busy_children ($server) {
         [(7) x 6],
         'a child that writes without a pause does not hide the exit'
     );
-    T2->ok(scalar(min(@took) < 4), 'and a wait does not need its limit');
-    T2->ok($truncated,             'and the output is said to miss rows');
+    T2->ok($truncated, 'and the output is said to miss rows');
+
+    # The limit is far off, so that a busy machine does not come near it.
+    my $from = time;
+    my $run  = ran(
+        $server,
+        'timeout -s KILL 60 yes bg & sleep 0.3; exit 7',
+        timeout => 50
+    );
+    T2->is([$run->{exit_code}, time - $from < 30],
+        [7, true], 'and a wait does not need its limit');
 }
 
 # A child draws one row again and again, so no row is dropped. Return the exit,
