@@ -635,6 +635,36 @@ sub cancelled_late ($server) {
     outcome(sub { $server->cmd('kill-pane', '-t', $other[0]) });
 }
 
+# A terminal interrupts the tmux commands of the library too. Return which of
+# these a method sends, and whether each finishes all the same.
+sub shielded ($server, $method) {
+    my %shielded;
+    my $send = \&LibTmux::Transport::run;
+    no warnings 'redefine';
+    local *LibTmux::Transport::run = sub ($class, %request) {
+        for my $name (qw(new-session respawn-pane capture-pane kill-pane)) {
+            $shielded{$name} = !!$request{shielded}
+                if sends($request{argv}, $name);
+        }
+        return $class->$send(%request);
+    };
+    my $result = $server->$method(command => ['/bin/sh', '-c', 'exit 7']);
+    $server->close_program(program => $result) if ref $result ne 'HASH';
+    return \%shielded;
+}
+
+sub shielded_commands ($server) {
+    my %created = ('new-session' => true, 'respawn-pane' => true);
+    T2->is(
+        [map { shielded($server, $_) } qw(start_program run_program)],
+        [
+            {%created, 'kill-pane'    => false},
+            {%created, 'capture-pane' => false, 'kill-pane' => true}
+        ],
+        'an interrupt does not stop what creates and removes the pane'
+    );
+}
+
 # A signal handler of the caller's dies while tmux creates or removes a pane.
 sub dying_handlers ($server) {
     my $before = holders($server);
@@ -713,6 +743,7 @@ LibTmuxFixture->run(
         recorded_process($server, $root, $version);
         respawned($server, $root, $version);
         cancelled_late($server);
+        shielded_commands($server);
         dying_handlers($server);
         interrupted_group($server, $root);
         user_hooks($server, $keep);
