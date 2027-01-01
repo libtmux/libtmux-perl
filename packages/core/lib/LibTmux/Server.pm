@@ -645,7 +645,11 @@ sub _supported ($self, $version, @keys) {
 
 # One read names the daemon's release and generation, the pane and the process
 # in it, so none can change between a check and the answer that comes with it.
+#
+# A handle that has found another process in its pane stays lost. From 3.8 what
+# that one leaves can look like the end of the program.
 sub _program_op ($self, $program, $any_release = false) {
+    return LibTmux::Operation->value({respawned => true}) if $program->{lost};
     my $own    = $program->{own};
     my @fields = (
         qw(socket_path pid start_time version pane_id pane_pid pane_tty),
@@ -669,7 +673,7 @@ sub _program_op ($self, $program, $any_release = false) {
             LibTmux::X::NoSuchTarget->throw(
                 message => 'program pane no longer exists')
                 unless $row->{pane_id} eq $program->pane_id;
-            $row->{respawned} =
+            $row->{respawned} = $program->{lost} ||=
                 _respawned($row, $own, $program->{process}{id});
             return $row
                 if $row->{respawned}
@@ -678,7 +682,7 @@ sub _program_op ($self, $program, $any_release = false) {
                 || LibTmux::Program::_exit($row);
             return $self->_local_op($program)->then(
                 sub ($local) {
-                    $row->{respawned} = $local;
+                    $row->{respawned} = $program->{lost} ||= $local;
                     return $row;
                 }
             );
@@ -1394,22 +1398,24 @@ sub _prepare ($self, $name, %args) {
             unless $signal && defined $known;
         my $program = $args{program};
         my $process = $program->{process};
-        my $foreign = sub {
+        my $foreign = sub ($row) {
+            _own_row($row);
             LibTmux::X::Transport->throw(message =>
                     '/proc does not show the processes of this tmux server');
         };
         return $self->_program_op($program)->then(
             sub ($row) {
+                my $gone = sub { _own_row($row); return false };
                 return false
                     if !$row->{respawned} && LibTmux::Program::_exit($row);
-                $foreign->() unless defined $process->{started};
+                $foreign->($row) unless defined $process->{started};
                 return $self->_local_op($program)->then(
                     sub ($local) {
-                        $foreign->() unless $local;
-                        return false
+                        $foreign->($row) unless $local;
+                        return $gone->()
                             unless LibTmux::Program::_running($process);
                         return true if kill $signal, $process->{id};
-                        return false if $!{ESRCH};
+                        return $gone->() if $!{ESRCH};
                         LibTmux::X::Transport->throw(message =>
 "signal $known to process $process->{id} failed: $!"
                         );
@@ -2605,15 +2611,18 @@ L<LibTmux::Program>, and the pane is left as it was.
 A pane in which somebody else ran C<respawn-pane> holds another process, whose
 exit is not the program's, or none after C<respawn-pane -E>. This method,
 L</wait_program>, L</capture_program> and L</close_program> then throw
-L<LibTmux::X/StaleReference> and leave the pane alone. They compare the command
-and the process ID of the pane with those of the program. From 3.8 tmux forgets
-the ID when the process ends
+L<LibTmux::X/StaleReference> and leave the pane alone, and so does every later
+call with the handle, also once the other process has ended or the pane is gone.
+They compare the command and the process ID of the pane with those of the
+program.
+
+From 3.8 tmux forgets the ID when the process ends
 (L<format.c|https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585>), so a
-respawn with the program's own command, or with none, is noticed there only
-while the new process runs; after that its exit and output are reported as the
-program's, and L</close_program> removes the pane. On 3.8 itself a pane emptied
-while the program runs still passes for the program's too, and the end reported
-is the program's own.
+respawn with the program's own command, or with none, is noticed there only by a
+call while the new process runs. Without such a call its exit and output are
+reported as the program's, and L</close_program> removes the pane. On 3.8 itself
+a pane emptied while the program runs still passes for the program's too, and
+the end reported is the program's own.
 
 The exit is exact, and the last output may still be on its way; give it time
 with L</wait_program>.
@@ -2734,7 +2743,9 @@ ended. An unknown signal name throws L<LibTmux::X/InvalidArgument>.
 The process is the one tmux started, by the ID and start time recorded then,
 not what the pane holds now. So a program that closed its terminal is still
 signalled, and a process that somebody else put in the pane, or that got the
-ID later, never is.
+ID later, never is. In a pane that somebody else respawned a program that still
+runs is signalled as well; when it is gone, or F</proc> does not show it, the
+method throws L<LibTmux::X/StaleReference>, as L</poll_program> does.
 
 The start time comes from F</proc>, and the tmux server compares its PID
 namespace with ours in an C<if-shell> job. When F</proc> does not show the

@@ -509,8 +509,8 @@ sub respawned ($server, $root, $version) {
         $server->cmd('respawn-pane', '-k', '-t', $program->pane_id, '--',
             @argv);
     };
-    my $refused = sub ($program, $state) {
-        for my $name (qw(poll wait capture close)) {
+    my $refused = sub ($program, $state, @more) {
+        for my $name (qw(poll wait capture close), @more) {
             my $method = "${name}_program";
             failure(
                 sub {
@@ -528,6 +528,8 @@ sub respawned ($server, $root, $version) {
             qr/^\Q@{[$program->pane_id]}\E /m,
             'and the pane of the replacement stays'
         );
+    };
+    my $remove = sub ($program) {
         outcome(sub { $server->cmd('kill-pane', '-t', $program->pane_id) });
     };
     my $before = holders($server);
@@ -541,15 +543,17 @@ sub respawned ($server, $root, $version) {
     $other->($ended, '/bin/sh', '-c', 'exit 42');
     eventually(sub { asked($server, $ended, '#{pane_dead_status}') eq '42' },
         'the exit of the replacement');
-    T2->is(outcome(sub { $server->terminate_program(program => $ended) }),
-        false, 'terminate signals nothing after the program ended');
+    failure(sub { $server->terminate_program(program => $ended) },
+        'StaleReference', 'terminate has nothing left to signal');
     $refused->($ended, 'exited');
+    $remove->($ended);
 
     if ($server->at_least($version, '3.8')) {
         my $emptied = $server->start_program(@$exits);
         $server->wait_program(program => $emptied, timeout => 10);
         $server->cmd('respawn-pane', '-k', '-E', '-t', $emptied->pane_id);
         $refused->($emptied, 'is an empty pane');
+        $remove->($emptied);
 
         my $hooked = sub ($program, $dies) {
             $server->cmd('set-option', '-g', '@emptied', '0');
@@ -567,12 +571,14 @@ sub respawned ($server, $root, $version) {
             $stopped, sub { $server->terminate_program(program => $stopped) }
         );
         $refused->($stopped, 'is a pane a hook emptied');
+        $remove->($stopped);
 
         # tmux 3.8 itself shows no sign of this one.
         if ($server->at_least($version, '3.8a')) {
             my ($deaf, $pid) = deaf_program($server, "$root/emptied", $version);
             $hooked->($deaf, sub { $server->run_program(@$exits) });
             $refused->($deaf, 'is a pane emptied while the program runs');
+            $remove->($deaf);
             kill 'KILL', $pid;
         }
     }
@@ -586,6 +592,7 @@ sub respawned ($server, $root, $version) {
     eventually(sub { asked($server, $queued, '#{pane_dead_status}') eq '42' },
         'the exit of the replacement');
     $refused->($queued, 'exited while a hook runs');
+    $remove->($queued);
     $server->cmd('set-hook', '-gu', 'window-renamed');
 
     my ($program, $pid) = deaf_program($server, "$root/replaced", $version);
@@ -598,11 +605,19 @@ sub respawned ($server, $root, $version) {
     T2->is([map { scalar kill 0, $_ } $pid, $replacement],
         [0, 1], 'and not the replacement');
     $refused->($program, 'runs');
+    $remove->($program);
 
-    # With the program's own command only the process ID differs.
-    my $again = $server->start_program(command => ['/bin/sleep', '120']);
+    # With the program's own command only the process ID differs, and from 3.8
+    # tmux names none once the replacement has ended.
+    my $again = $server->start_program(
+        command => ['/bin/sh', '-c', 'read -r line; exit 42']);
     $server->cmd('respawn-pane', '-k', '-t', $again->pane_id);
-    $refused->($again, 'runs the same command');
+    $refused->($again, 'runs the same command', 'terminate');
+    $server->cmd('send-keys', '-t', $again->pane_id, 'Enter');
+    eventually(sub { asked($server, $again, '#{pane_dead_status}') eq '42' },
+        'the exit of the replacement');
+    $refused->($again, 'ended after it was noticed', 'terminate');
+    $remove->($again);
 
     # The pane is respawned between the check and the command. tmux can name no
     # process for a replacement that has ended.

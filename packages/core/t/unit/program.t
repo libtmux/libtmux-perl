@@ -280,7 +280,7 @@ sub handled ($name, $daemon, %pane) {
     local $SIG{CONT} = sub { $delivered++ };
     my (@sent, $guard, $value, $error);
     my %signal = $name eq 'terminate_program' ? (signal => 'CONT') : ();
-    $server->operation($name, program => $pane{program} // $handle, %signal)
+    $server->operation($name, program => $pane{program} // handle(), %signal)
         ->run(
         sub ($request, $done, $fail) {
             my @commands = commands($request->{argv});
@@ -335,14 +335,15 @@ T2->is(
 # Only tmux from 3.8a clears the terminal name of a pane it empties. Before, a
 # program that is gone while tmux reports neither its process nor its end has
 # left the pane.
-my $gone_before = handle(started => $handle->{process}{started} - 1);
-my $elsewhere   = 'pid:[1]';
+my $gone_before =
+    sub { handle(started => $handle->{process}{started} - 1) };
+my $elsewhere = 'pid:[1]';
 for my $case (
     ['whose pane has no terminal', 1, '3.8b', tty => ''],
     [
         'that ended unseen', 1, '3.8',
         pid     => '',
-        program => $gone_before
+        program => $gone_before->()
     ],
     ['whose pane shows another command', 1, '3.8', own => 0, pid => ''],
     ['whose pane holds another process', 1, '3.8', pid => '791'],
@@ -350,10 +351,10 @@ for my $case (
     [
         'in another PID namespace', 0, '3.8',
         pid     => '',
-        program => $gone_before,
+        program => $gone_before->(),
         job     => $elsewhere
     ],
-    ['whose terminal another one holds', 0, '3.8', program => $gone_before]
+    ['whose terminal another one holds', 0, '3.8', program => $gone_before->()]
     )
 {
     my ($which, $stale, @pane) = @$case;
@@ -362,6 +363,43 @@ for my $case (
         [ref($attempt->{error}),                     $attempt->{value}],
         [$stale ? 'LibTmux::X::StaleReference' : '', undef],
         "poll_program of a program $which"
+    );
+}
+
+# Two calls overlap on a loop, and the one that asked first hears last.
+{
+    my $shared = handle();
+    my @later;
+    my $poll = sub ($pid) {
+        my %value = (
+            socket_path => '/owned',
+            pid         => 123,
+            start_time  => 456,
+            version     => '3.8',
+            pane_id     => '%0',
+            pane_pid    => $pid,
+            pane_tty    => '/dev/pts/1',
+            own         => 1
+        );
+        my $told;
+        $server->operation('poll_program', program => $shared)->run(
+            sub ($request, $done, $fail) {
+                my $row = row(commands($request->{argv}), %value);
+                push @later, sub { $done->(result(stdout => $row)) };
+                return sub { };
+            },
+            sub ($result) { $told = 'runs' },
+            sub ($caught) { $told = ref $caught }
+        );
+        return \$told;
+    };
+    my @told = map { $poll->($_) } $$, 791;
+    $_->() for reverse @later;
+    my $after = handled('close_program', '3.8', program => $shared);
+    T2->is(
+        [(map { $$_ } @told), ref $after->{error}, $after->{sent}],
+        [('LibTmux::X::StaleReference') x 3, []],
+        'a handle that found another process in its pane stays lost'
     );
 }
 for my $name (qw(capture_program close_program)) {

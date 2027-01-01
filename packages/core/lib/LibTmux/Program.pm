@@ -169,8 +169,10 @@ names the pane that holds the program, and the window, session and daemon
 generation the pane belongs to. It also keeps the ID and start time of the
 process tmux started, how tmux tells whether the pane still holds it, and the
 size the pane had.
-The handle is plain captured data: reading it performs no I/O, it never
-changes, and dropping it leaves the pane in place. Pass it back to
+The handle is plain captured data: reading it performs no I/O, what it names
+never changes, and dropping it leaves the pane in place. It remembers when a
+method has found that somebody else respawned the pane, and every later call says
+so too. Pass it back to
 L<LibTmux::Server/wait_program>, L<LibTmux::Server/capture_program>,
 L<LibTmux::Server/terminate_program> and L<LibTmux::Server/close_program>, or to
 the same methods on L<LibTmux::Async::Server>.
