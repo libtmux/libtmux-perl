@@ -440,6 +440,17 @@ T2->ok(
     scalar(ref($foreign->{error}) eq 'LibTmux::X::Transport' && !@kills),
     'terminate signals nothing for a daemon in another PID namespace'
 ) or T2->diag($foreign->{error} // 'no error');
+
+# Neither case hides that the pane holds another process.
+T2->is(
+    [
+        map { ref handled('terminate_program', '3.7', own => 0, @$_)->{error} }
+            [program => handle(started => undef)],
+        [job => $elsewhere]
+    ],
+    [('LibTmux::X::StaleReference') x 2],
+    'terminate reports a respawned pane before a program it cannot see'
+);
 $kill_fails = ESRCH;
 my $gone = handled('terminate_program', '3.7');
 T2->is(

@@ -254,4 +254,15 @@ $record->{stdout} = '***';
 $corrupt->consume(JSON::PP->new->utf8->encode($record) . "\n");
 throws(sub { $corrupt->finish }, 'Transport');
 
+# A supervisor that is killed while it writes leaves a part of its record.
+{
+    my $cut = LibTmux::Transport->start(argv => [$^X, '-e', 'print "bytes"']);
+    my $fh  = $cut->take_result_handle;
+    my $all = do { local $/; <$fh> };
+    close $fh;
+    waitpid($cut->pid, 0);
+    $cut->consume(substr($all, 0, length($all) - 20));
+    throws(sub { $cut->finish }, 'Transport');
+}
+
 T2->done_testing;

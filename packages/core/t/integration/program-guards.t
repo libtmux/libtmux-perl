@@ -889,6 +889,26 @@ sub dying_waits ($server) {
             );
         }
     }
+
+    # The exit is read by then, and no later look can find the exception.
+    $server->terminate_program(program => $program, signal => 'KILL');
+    $server->wait_program(program => $program, timeout => 20);
+    {
+        local $SIG{USR1}     = sub { die "the handler\n" };
+        local $SIG{__WARN__} = sub { };
+        no warnings 'redefine';
+        my $real = \&LibTmux::ProcessJob::DESTROY;
+        my $sent = 0;
+        local *LibTmux::ProcessJob::DESTROY = sub {
+            kill USR1 => $$ unless $sent++;
+            return $real->(@_);
+        };
+        T2->is(
+            outcome(sub { $server->wait_program(program => $program) }),
+            "the handler\n",
+            'wait_program ends when a handler dies as its last job is dropped'
+        );
+    }
     $server->close_program(program => $program);
 }
 
