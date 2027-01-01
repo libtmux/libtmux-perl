@@ -370,6 +370,47 @@ sub other_daemons () {
     }
 }
 
+# Somebody else kills the pane of a program.
+sub gone_pane ($server) {
+    my @exits = (command => ['/bin/sh', '-c', 'exit 7']);
+    my $kill  = sub { $server->cmd('kill-pane', '-t', $_[0]) };
+
+    my $program = $server->start_program(@exits);
+    $kill->($program->pane_id);
+    for my $name (qw(poll wait capture terminate)) {
+        my $method = "${name}_program";
+        failure(sub { $server->$method(program => $program) },
+            'NoSuchTarget', "$method reports that the pane is gone");
+    }
+    T2->is(outcome(sub { $server->close_program(program => $program) }),
+        undef, 'and close_program has nothing to do');
+
+    my $capture = $server->can('capture_program');
+    no warnings 'redefine';
+    local *LibTmux::Server::capture_program = sub ($self, %args) {
+        $kill->($args{program}->pane_id);
+        return $self->$capture(%args);
+    };
+    failure(sub { $server->run_program(@exits) },
+        'NoSuchTarget', 'and so does a run whose program has ended');
+
+    failure(
+        sub {
+            answered(
+                sub ($argv, $send) {
+                    my $result = $send->();
+                    $kill->($result->stdout =~ /\t(%[0-9]+)\t/)
+                        if sends($argv, 'new-session');
+                    return $result;
+                },
+                sub { $server->start_program(@exits) }
+            );
+        },
+        'NoSuchTarget',
+        'and a start before the program runs'
+    );
+}
+
 # A program that ignores HUP and has closed its terminal. From 3.8 tmux
 # reports no process ID for its pane.
 sub deaf_program ($server, $file, $version) {
@@ -741,6 +782,7 @@ LibTmuxFixture->run(
             s/\n\z//r;
         return T2->pass("no program runs on tmux $version")
             unless $server->at_least($version, '3.7');
+        gone_pane($server);
         cut_answers($server, $keep);
         recorded_process($server, $root, $version);
         respawned($server, $root, $version);

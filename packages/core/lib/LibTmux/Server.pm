@@ -205,11 +205,13 @@ sub _reply_op ($self, $operation) {
         ->catch(\&_failed);
 }
 
+# A failure without a result is no answer of tmux, but what a check found.
 sub _failed ($error) {
     die $error
         unless blessed($error)
-        && grep { $error->isa("LibTmux::X::$_") }
-        qw(Command NoSuchTarget NoServer);
+        && (grep { $error->isa("LibTmux::X::$_") }
+        qw(Command NoSuchTarget NoServer))
+        && $error->result;
     return {text => $error->result->stdout, error => $error};
 }
 
