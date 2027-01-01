@@ -1860,8 +1860,8 @@ sub _blocked ($signals, $code) {
 # held at the end is sent again.
 #
 # The exception of a handler can be lost on its way, as Perl only warns about one
-# that leaves a destructor. So it is kept, and thrown again when the handlers
-# are held back, or as soon as the code they run beside asks for it.
+# that leaves a destructor. So it is kept, and thrown when the code that the
+# handlers interrupt asks for it or ends.
 sub _hold ($code) {
     my $handlers = _handlers();
     my $signals =

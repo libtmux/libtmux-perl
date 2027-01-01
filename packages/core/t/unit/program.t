@@ -403,6 +403,25 @@ for my $case (
         'a handle that found another process in its pane stays lost'
     );
 }
+
+# tmux does not answer. A removal that was not sent needs no look at the pane.
+{
+    my ($asked, $told) = (0);
+    $server->operation('close_program', program => handle())->run(
+        sub ($request, $done, $fail) {
+            $asked++;
+            $fail->(LibTmux::X::Timeout->new(dispatched => true));
+            return sub { };
+        },
+        sub ($result) { },
+        sub ($caught) { $told = ref $caught }
+    );
+    T2->is(
+        [$told,                 $asked],
+        ['LibTmux::X::Timeout', 1],
+        'close_program waits once for a tmux that does not answer'
+    );
+}
 for my $name (qw(capture_program close_program)) {
     T2->like(handled($name, '3.8')->{guard},
         qr/\Q#{==:own,own}\E/,
