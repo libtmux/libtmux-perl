@@ -652,11 +652,19 @@ sub _program_op ($self, $program, $any_release = false) {
             LibTmux::X::NoSuchTarget->throw(
                 message => 'program pane no longer exists')
                 unless $row->{pane_id} eq $program->pane_id;
-            $row->{respawned} = _respawned($row, $own, $program->{process}{id})
-                || $gone
-                && !length $row->{pane_pid}
-                && !LibTmux::Program::_exit($row);
-            return $row;
+            $row->{respawned} =
+                _respawned($row, $own, $program->{process}{id});
+            return $row
+                if $row->{respawned}
+                || !$gone
+                || length $row->{pane_pid}
+                || LibTmux::Program::_exit($row);
+            return $self->_local_op($program)->then(
+                sub ($local) {
+                    $row->{respawned} = $local;
+                    return $row;
+                }
+            );
         }
     );
 }
@@ -672,6 +680,32 @@ sub _program_op ($self, $program, $any_release = false) {
 sub _respawned ($row, $own, $id) {
     return true unless $row->{$own} && length $row->{pane_tty};
     return length $row->{pane_pid}  && $row->{pane_pid} ne $id;
+}
+
+# Whether the daemon runs in our PID namespace. One in another container can
+# answer on the same socket, and its process IDs name other processes here.
+sub _local_op ($self, $program) {
+    my $link = '/proc/self/ns/pid';
+    my $ask  = $self->_guarded_op(
+        sub {
+            $self->_identity_op->then(
+                sub ($identity) {
+                    LibTmux::X::StaleReference->throw(message =>
+                            'program belongs to another server generation')
+                        unless $identity->{generation} eq $program->generation;
+                    $self->_chain_op(
+                        _guard(undef, $identity, qw(pid start_time)),
+                        ['run-shell', "readlink $link"]);
+                }
+            );
+        }
+    );
+    return $self->_reply_op($ask)->then(
+        sub ($reply) {
+            my $here = readlink($link) // return false;
+            return !!grep { $_ eq "$here\n" } split /^/, $reply->{text};
+        }
+    );
 }
 
 sub _own_row ($row) {
@@ -1322,19 +1356,29 @@ sub _prepare ($self, $name, %args) {
         LibTmux::X::InvalidArgument->throw(
             message => 'signal must be a signal name such as TERM')
             unless $signal && defined $known;
-        my $process = $args{program}->{process};
-        return $self->_program_op($args{program})->then(
+        my $program = $args{program};
+        my $process = $program->{process};
+        my $foreign = sub {
+            LibTmux::X::Transport->throw(message =>
+                    '/proc does not show the processes of this tmux server');
+        };
+        return $self->_program_op($program)->then(
             sub ($row) {
                 return false
                     if !$row->{respawned} && LibTmux::Program::_exit($row);
-                LibTmux::X::Transport->throw(message =>
-                        "/proc does not show the processes of this tmux server")
-                    unless defined $process->{started};
-                return false unless LibTmux::Program::_running($process);
-                return true if kill $signal, $process->{id};
-                return false if $!{ESRCH};
-                LibTmux::X::Transport->throw(message =>
-                        "signal $known to process $process->{id} failed: $!");
+                $foreign->() unless defined $process->{started};
+                return $self->_local_op($program)->then(
+                    sub ($local) {
+                        $foreign->() unless $local;
+                        return false
+                            unless LibTmux::Program::_running($process);
+                        return true if kill $signal, $process->{id};
+                        return false if $!{ESRCH};
+                        LibTmux::X::Transport->throw(message =>
+"signal $known to process $process->{id} failed: $!"
+                        );
+                    }
+                );
             }
         );
     }
@@ -2452,8 +2496,9 @@ not what the pane holds now. So a program that closed its terminal is still
 signalled, and a process that somebody else put in the pane, or that got the
 ID later, never is.
 
-The start time comes from F</proc>. When F</proc> does not show the processes
-of this tmux server, as for a daemon in another container, the method throws
+The start time comes from F</proc>, and the tmux server names its PID namespace
+with C<run-shell>. When F</proc> does not show the processes of this tmux
+server, as for a daemon in another container, the method throws
 L<LibTmux::X/Transport> and signals nothing. A signal the system refuses to
 deliver, as for a process that now runs as another user, throws
 L<LibTmux::X/Transport> too.

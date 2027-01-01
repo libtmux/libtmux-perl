@@ -36,8 +36,10 @@ sub commands ($argv) {
     return @commands;
 }
 
-# What tmux prints for one command: a row for a format, by field name. The field that tells a program by its command is called own.
+# What tmux prints for one command: a row for a format, by field name, and what
+# a job prints. The field that tells a program by its command is called own.
 sub row ($command, %value) {
+    return "$value{job}\n" if $command->[0] eq 'run-shell';
     my ($format) = grep { /#\{s/ } @$command;
     return '' unless defined $format && $command->[0] ne 'if-shell';
     my @names;
@@ -253,7 +255,8 @@ failure(
     'InvalidArgument', 'an unknown signal name is refused before I/O');
 
 # A fake daemon of one release answers each program read about the handle.
-# The program is this process, so a delivered signal is counted here.
+# The program is this process, so a delivered signal is counted here. The
+# daemon says it runs in the same PID namespace unless told otherwise.
 sub handled ($name, $daemon, %pane) {
     my %value = (
         socket_path      => '/owned',
@@ -264,6 +267,7 @@ sub handled ($name, $daemon, %pane) {
         pane_pid         => $pane{pid}    // $$,
         pane_tty         => $pane{tty}    // '/dev/pts/1',
         own              => $pane{own}    // 1,
+        job              => $pane{job}    // readlink('/proc/self/ns/pid'),
         pane_dead        => $pane{dead}   // '0',
         pane_dead_status => $pane{status} // ''
     );
@@ -325,6 +329,7 @@ T2->is(
 # program that is gone while tmux reports neither its process nor its end has
 # left the pane.
 my $gone_before = handle(started => $handle->{process}{started} - 1);
+my $elsewhere   = 'pid:[1]';
 for my $case (
     ['whose pane has no terminal', 1, '3.8b', tty => ''],
     [
@@ -332,8 +337,14 @@ for my $case (
         pid     => '',
         program => $gone_before
     ],
-    ['whose pane shows another command', 1, '3.8', own     => 0, pid => ''],
-    ['that closed its terminal',         0, '3.8', pid     => ''],
+    ['whose pane shows another command', 1, '3.8', own => 0, pid => ''],
+    ['that closed its terminal', 0, '3.8', pid => ''],
+    [
+        'in another PID namespace', 0, '3.8',
+        pid     => '',
+        program => $gone_before,
+        job     => $elsewhere
+    ],
     ['whose terminal another one holds', 0, '3.8', program => $gone_before]
     )
 {
@@ -351,6 +362,13 @@ T2->ok(
     scalar(ref($unseen->{error}) eq 'LibTmux::X::Transport' && !@kills),
     'terminate fails where /proc did not show the program'
 ) or T2->diag($unseen->{error} // 'no error');
+
+# The ID then names another process here.
+my $foreign = handled('terminate_program', '3.7', job => $elsewhere);
+T2->ok(
+    scalar(ref($foreign->{error}) eq 'LibTmux::X::Transport' && !@kills),
+    'terminate signals nothing for a daemon in another PID namespace'
+) or T2->diag($foreign->{error} // 'no error');
 $kill_fails = ESRCH;
 my $gone = handled('terminate_program', '3.7');
 T2->is(

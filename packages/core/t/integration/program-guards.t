@@ -308,6 +308,12 @@ sub other_daemons () {
                 );
             }
         ],
+        'terminate_program' => [
+            'run-shell',
+            sub ($server, $program) {
+                $server->terminate_program(program => $program);
+            }
+        ],
         'close_program' => [
             'kill-pane',
             sub ($server, $program) {
@@ -392,6 +398,26 @@ sub recorded_process ($server, $root, $version) {
     );
     $server->close_program(program => $program);
     T2->is(holders($server), $before, 'and its pane is removed');
+
+    # The daemon answers as one in another container would.
+    my $local = $server->start_program(command => ['/bin/sleep', '120']);
+    failure(
+        sub {
+            answered(
+                sub ($argv, $send) {
+                    my $result = $send->();
+                    return $result unless sends($argv, 'run-shell');
+                    return bless {%$result, stdout => "pid:[1]\n"}, ref $result;
+                },
+                sub { $server->terminate_program(program => $local) }
+            );
+        },
+        'Transport',
+        'terminate refuses a daemon in another PID namespace'
+    );
+    T2->is($server->poll_program(program => $local),
+        undef, 'and signals nothing');
+    $server->close_program(program => $local);
 }
 
 # Somebody else runs respawn-pane on the program's pane.

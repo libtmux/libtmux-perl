@@ -110,6 +110,9 @@
           ]
         },
         {
+          "command": "run-shell"
+        },
+        {
           "command": "display-message",
           "flags": [
             "-p",
