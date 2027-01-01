@@ -471,6 +471,32 @@ T2->is(
     'two names of one signal have one number'
 );
 
+# What the caller's handler has counted before and after each step.
+{
+    my ($count, @counts) = (0);
+    my $signal = sub { kill USR1 => $$; push @counts, $count };
+    my $flags  = POSIX::SA_RESTART();
+    my ($usr1) = LibTmux::Program::_signal('USR1');
+    local $SIG{USR1} = 'DEFAULT';
+    POSIX::sigaction($usr1,
+        POSIX::SigAction->new(sub { $count++ }, undef, $flags));
+    my $value = LibTmux::Server::_hold(
+        sub ($let) {
+            $signal->();
+            $let->($signal);
+            $signal->();
+            return 'value';
+        }
+    );
+    my $after = POSIX::SigAction->new;
+    POSIX::sigaction($usr1, undef, $after);
+    T2->is(
+        [$value,  @counts, $count, $after->flags & $flags],
+        ['value', 0, 2, 2, 3, $flags],
+        'a handler is held, let run, and set again as it was'
+    );
+}
+
 # A capture with the rows tmux keeps above the screen, its limit, whether the
 # alternate screen shows, and what differs from a pane of tmux 3.7 that stayed
 # as it was.

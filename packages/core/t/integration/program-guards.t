@@ -635,6 +635,67 @@ sub cancelled_late ($server) {
     outcome(sub { $server->cmd('kill-pane', '-t', $other[0]) });
 }
 
+# A signal handler of the caller's dies while tmux creates or removes a pane.
+sub dying_handlers ($server) {
+    my $before = holders($server);
+    local $SIG{USR1} = sub { die "the handler\n" };
+    my @runs  = (command => ['/bin/sleep', '120'], timeout => 0.1);
+    my @start = @runs[0, 1];
+    for my $case (
+        ['start_program', 'new-session',  @start],
+        ['start_program', 'respawn-pane', @start],
+        ['run_program',   'new-session',  @runs],
+        ['run_program',   'respawn-pane', @runs],
+        ['run_program',   'kill-pane',    @runs]
+        )
+    {
+        my ($method, $command, @args) = @$case;
+        my $told = outcome(
+            sub {
+                answered(
+                    sub ($argv, $send) {
+                        my $now = sends($argv, $command);
+                        kill USR1 => $$ if $now && $command eq 'kill-pane';
+                        my $result = $send->();
+                        kill USR1 => $$ if $now && $command ne 'kill-pane';
+                        return $result;
+                    },
+                    sub { $server->$method(@args) }
+                );
+            }
+        );
+        T2->is(
+            [$told,           holders($server)],
+            ["the handler\n", $before],
+            "$method leaves no pane when a handler dies at $command"
+        );
+    }
+}
+
+# A terminal interrupts the process group of a run, and with it what the
+# library uses to start tmux.
+sub interrupted_group ($server, $root) {
+    my $before = holders($server);
+    my $ended  = LibTmuxFixture->interrupted(
+        sub { holders($server) =~ /sleep 117$/m },
+        join("\n",
+            'use v5.44; use LibTmux::Server;',
+            'my $server = LibTmux::Server->new(',
+            '    socket_path => $ARGV[0], executable => $ARGV[1]);',
+            '$SIG{INT} = sub { die "interrupted\n" };',
+            '$server->run_program(command => ["/bin/sleep", "117"]);'),
+        "$root/s",
+        LibTmuxFixture->test_tmux
+    );
+    T2->is(
+        [$ended, holders($server)],
+        [true,   $before],
+        'run_program removes the pane while a terminal interrupts it'
+    );
+    outcome(sub { $server->cmd('kill-pane', '-t', $_) })
+        for holders($server) =~ /^(%[0-9]+) .*sleep 117$/mg;
+}
+
 # What the program methods do when somebody else, or a busy tmux, gets between
 # their calls. Below tmux 3.7 they refuse, which program.t shows.
 LibTmuxFixture->run(
@@ -652,6 +713,8 @@ LibTmuxFixture->run(
         recorded_process($server, $root, $version);
         respawned($server, $root, $version);
         cancelled_late($server);
+        dying_handlers($server);
+        interrupted_group($server, $root);
         user_hooks($server, $keep);
         older_daemon($server, $version);
         other_daemons();

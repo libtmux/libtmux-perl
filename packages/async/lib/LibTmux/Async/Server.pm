@@ -59,8 +59,10 @@ sub _submit ($self, $name, %args) {
 
 # Run an operation to its end whatever its caller does. close waits for it,
 # so what a cancelled program run created is removed before the transport
-# stops. The queue can refuse only its first command, and not that one either
-# when the operation is admitted already: a full queue must not leave a pane.
+# stops, and a terminal that interrupts the whole process group does not
+# cancel its commands. The queue can refuse only its first command, and not
+# that one either when the operation is admitted already: a full queue must
+# not leave a pane.
 sub _keep ($self, $operation, $admitted = false) {
     my $future = $self->{loop}->new_future;
     my $id     = ++$self->{next_id};
@@ -68,8 +70,11 @@ sub _keep ($self, $operation, $admitted = false) {
     $future->on_ready(sub { delete $self->{kept}{$id} });
     $operation->run(
         sub ($request, $done, $fail) {
-            my $sent =
-                $self->{transport}->execute(%$request, -admitted => $admitted);
+            my $sent = $self->{transport}->execute(
+                %$request,
+                shielded  => true,
+                -admitted => $admitted
+            );
             $admitted = true;
             $sent->on_done(sub ($result) { $done->($result) });
             $sent->on_fail(sub ($error) { $fail->($error) });
@@ -612,6 +617,13 @@ refuses them. Cancelling the Future after the program started requests removal
 of its pane, which a full queue delays too, and does not wait for it;
 cancelling earlier is as L</start_program> describes. L</close> cancels a run
 the same way and waits for the removal.
+
+To end a run on a signal, watch the signal with the loop
+(L<IO::Async::Loop/watch_signal>), cancel the Future there, and drive the loop
+until L</close> is done. A C<Ctrl-C> that reaches the whole process group does
+not stop the commands that create or remove a pane. A handler in C<%SIG> that
+dies can break off the library's own callbacks, and then the pane can stay and
+L</close> never finish.
 
 versionadded: 0.004
 

@@ -1,6 +1,7 @@
 use v5.44;
 use Test2::V1;
 use Scalar::Util qw(blessed);
+use POSIX        ();
 use IO::Async::Loop::Ppoll;
 use LibTmux::Async::Server;
 use LibTmuxFixture;
@@ -85,6 +86,15 @@ LibTmuxFixture->run(
                 truncated   => false
             },
             'an async run yields the exit code and the final output'
+        );
+
+        # The loop waits for its children with SIGCHLD blocked elsewhere, and
+        # would sleep through the end of a tmux command without that.
+        my $mask = POSIX::SigSet->new;
+        POSIX::sigprocmask(POSIX::SIG_BLOCK(), POSIX::SigSet->new, $mask);
+        T2->ok(
+            scalar $mask->ismember(POSIX::SIGCHLD()),
+            'a start leaves the signal mask the loop has set'
         );
 
         # The program ends only when input arrives, so the wait is pending
@@ -327,6 +337,29 @@ LibTmuxFixture->run(
             T2->is($panes->(), $before, 'its pane is removed');
         }
         $loop->await($tight->close);
+
+        # A terminal interrupts the process group of a run, and with it what
+        # the library uses to start tmux.
+        my $ended = LibTmuxFixture->interrupted(
+            sub { $panes->()->@* > $before->@* },
+            join("\n",
+                'use v5.44; use IO::Async::Loop::Ppoll;',
+                'use LibTmux::Async::Server;',
+                'my $loop = IO::Async::Loop::Ppoll->new;',
+                'my $server = LibTmux::Async::Server->new(loop => $loop,',
+                '    socket_path => $ARGV[0], executable => $ARGV[1]);',
+                'my $run = $server->run_program(',
+                '    command => ["/bin/sleep", "120"]);',
+                '$loop->watch_signal(INT => sub { $run->cancel });',
+                '$loop->await($run); $loop->await($server->close);'),
+            "$root/s",
+            LibTmuxFixture->test_tmux
+        );
+        T2->is(
+            [$ended, $panes->()],
+            [true,   $before],
+            'a run is removed while a terminal interrupts its process group'
+        );
 
         my $open = $async->run_program(
             command => [

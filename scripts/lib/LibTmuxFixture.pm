@@ -4,6 +4,7 @@ use File::Temp qw(tempdir);
 use File::Path qw(remove_tree);
 use LibTmux::Server;
 use Errno qw(ECHILD EINTR);
+use POSIX qw(WNOHANG);
 
 sub _children ($pid) {
     open my $in, '<', "/proc/$pid/task/$pid/children" or return ();
@@ -82,6 +83,30 @@ sub program_calls ($class, $server) {
         terminate_program => [@handle],
         close_program     => [@handle]
     );
+}
+
+# Run Perl code in a process group of its own. Once ready, interrupt the group
+# again and again, as Ctrl-C in a terminal does, and return whether the process
+# then ended by itself.
+sub interrupted ($class, $ready, $code, @args) {
+    my $pid = fork;
+    die "fork: $!" unless defined $pid;
+    if (!$pid) {
+        setpgrp 0, 0;
+        open STDERR, '>', '/dev/null';
+        exec $^X, (map { "-I$_" } grep { !ref } @INC), '-e', $code, @args;
+        POSIX::_exit(127);
+    }
+    my $began;
+    for (1 .. 3000) {
+        $began ||= $ready->();
+        kill INT => -$pid if $began;
+        return true if waitpid($pid, WNOHANG) == $pid;
+        select undef, undef, undef, 0.005;
+    }
+    kill KILL => -$pid;
+    waitpid $pid, 0;
+    return false;
 }
 
 sub run ($class, $code, %args) {

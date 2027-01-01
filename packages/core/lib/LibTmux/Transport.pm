@@ -115,7 +115,9 @@ sub _supervise ($args, $alive_r, $result_w) {
     local $SIG{CHLD} = 'DEFAULT';
     local $SIG{INT}  = 'DEFAULT';
     local $SIG{TERM} = 'DEFAULT';
-    my $notice_r = LibTmux::Platform::Linux::_signal_handle(@signals);
+    $old->delset($_) for ($args->{_shielded} // [])->@*;
+    my $notice_r = LibTmux::Platform::Linux::_signal_handle(
+        $args->{shielded} ? SIGCHLD : @signals);
     fcntl($notice_r, F_SETFD, FD_CLOEXEC) // die "signal close-on-exec: $!";
     _nonblock($_)
         for ($in_w, $out_r, $err_r, $exec_r, $notice_r, $alive_r);
@@ -372,12 +374,14 @@ LibTmux::Transport - Supervised literal process execution
 =head2 run
 
 C<run(argv =E<gt> [...], stdin =E<gt> $octets, timeout =E<gt> $seconds,
-max_output =E<gt> $bytes, cancel_fh =E<gt> $handle)> returns a
-L<LibTmux::CommandResult>.
+max_output =E<gt> $bytes, cancel_fh =E<gt> $handle, shielded =E<gt> $boolean)>
+returns a L<LibTmux::CommandResult>.
 Stdout/stderr are separate octet strings. Nonzero exits are results; spawn,
 timeout, cancellation, output limits, and supervision failures throw
 L<LibTmux::X> exceptions. C<timeout> bounds one command's execution loop,
 excluding supervisor setup, async queue waiting, and separate cleanup time.
+C<shielded> lets the command finish when HUP, INT, QUIT or TERM reaches the
+process group of the caller, as C<Ctrl-C> in a terminal does.
 
 =head2 start
 
@@ -390,8 +394,9 @@ and success. Output remains octets.
 
 The private supervisor owns program signals/groups and reaps the program.
 It receives CHLD, INT and TERM through a Linux signal descriptor, so child
-exit cannot wait for a deferred Perl handler. This mask belongs only to the
-supervisor; the command restores its inherited mask before execution.
+exit cannot wait for a deferred Perl handler; when the command is shielded it
+receives CHLD alone. This mask belongs only to the supervisor; the command
+restores its inherited mask before execution.
 Application SIGCHLD handlers remain intact; SIGCHLD=IGNORE is refused.
 Cancellation handles are borrowed and remain open. Cancellation after release
 can have effects and never implies rollback. Parent death triggers cleanup.

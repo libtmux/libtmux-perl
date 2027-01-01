@@ -183,8 +183,9 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "$self->_run($self->operation('start_program', %args));"
-        ]
+          "my $start = $self->operation('start_program', %args);"
+        ],
+        "within": "start_program"
       }
     ]
   },

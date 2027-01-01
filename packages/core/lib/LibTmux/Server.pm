@@ -4,6 +4,7 @@ use Scalar::Util qw(blessed);
 use File::Spec;
 use Time::HiRes qw(time clock_gettime CLOCK_MONOTONIC);
 use JSON::PP    ();
+use POSIX       ();
 use LibTmux;
 use LibTmux::Operation;
 use LibTmux::Transport;
@@ -1596,10 +1597,11 @@ sub _validate_options ($self, $name, $args) {
     }
 }
 
-sub _run ($self, $operation) {
+sub _run ($self, $operation, $shielded = false) {
     my ($value, $error, $finished);
     $operation->run(
         sub ($request, $done, $fail) {
+            $request->{shielded} = true if $shielded;
             try { $done->(LibTmux::Transport->run(%$request)) }
             catch ($caught) { $fail->($caught) }
             return sub { };
@@ -1769,8 +1771,68 @@ sub delete_buffer ($self, %args) {
     $self->_run($self->operation('delete_buffer', %args));
 }
 
+# Run code with the caller's signal handlers held back, and pass it a function
+# that lets them run. One that dies while tmux creates or removes a pane would
+# leave a pane that nobody can name. A signal that was held is sent again.
+sub _hold ($code) {
+    my @names = grep {
+               !/\A__/
+            && length($SIG{$_} // '')
+            && $SIG{$_} !~ /\A(?:DEFAULT|IGNORE)\z/
+    } keys %SIG;
+    my %caller;
+    @caller{@names} = @SIG{@names};
+
+    # An assignment to %SIG drops the flags that sigaction set.
+    my @actions = map {
+        my ($number) = LibTmux::Program::_signal($_);
+        my $action = POSIX::SigAction->new;
+        POSIX::sigaction($number, undef, $action);
+        [$number, $action]
+    } @names;
+    my %held;
+    my $send = sub {
+        for my $name (keys %held) { delete $held{$name}; kill $name, $$ }
+    };
+    my $let = sub ($open = sub { }) {
+        local @SIG{@names} = @caller{@names};
+        $send->();
+        return $open->();
+    };
+    my ($value, $error, $failed);
+    {
+        local @SIG{@names} = (sub ($name) { $held{$name} = true }) x @names;
+        try { $value = $code->($let) }
+        catch ($caught) { $failed = true; $error = $caught }
+    }
+    POSIX::sigaction(@$_) for @actions;
+    $send->();
+    die $error if $failed;
+    return $value;
+}
+
+# The commands that create and remove a pane also finish when a terminal
+# interrupts the whole process group.
+sub _remove ($self, $program) {
+    $self->_run($self->operation('close_program', program => $program), true);
+}
+
 sub start_program ($self, %args) {
-    $self->_run($self->operation('start_program', %args));
+    my $start = $self->operation('start_program', %args);
+    return _hold(
+        sub ($let) {
+            my $program = $self->_run($start, true);
+
+            # A handler that dies now takes the program from the caller.
+            try { $let->() }
+            catch ($error) {
+                try { $self->_remove($program) }
+                catch ($ignored) { }
+                die $error;
+            }
+            return $program;
+        }
+    );
 }
 
 sub poll_program ($self, %args) {
@@ -1828,20 +1890,28 @@ sub run_program ($self, %args) {
         map { $_ => delete $args{$_} } grep { exists $args{$_} } 'timeout';
     my %screen = map { $_ => delete $args{$_} }
         grep { exists $args{$_} } qw(lines max_bytes);
-    my $program = $self->start_program(%args);
-    my ($result, $failure);
-    try {
-        my $exit = $self->wait_program(program => $program, %wait);
-        $result =
-            {%$exit, $self->capture_program(program => $program, %screen)->%*};
-    }
-    catch ($error) { $failure = $error }
+    my $start = $self->operation('start_program', %args);
+    return _hold(
+        sub ($let) {
+            my $program = $self->_run($start, true);
+            my ($result, $failure);
+            my $finish = sub {
+                my $exit = $self->wait_program(program => $program, %wait);
+                my $screen =
+                    $self->capture_program(program => $program, %screen);
+                return {%$exit, %$screen};
+            };
+            try { $result = $let->($finish) }
+            catch ($error) { $failure = $error }
 
-    # Remove the pane on every path; the first failure is the one reported.
-    try { $self->close_program(program => $program) }
-    catch ($error) { $failure //= $error }
-    die $failure if defined $failure;
-    return $result;
+            # Remove the pane on every path; the first failure is the one
+            # reported.
+            try { $self->_remove($program) }
+            catch ($error) { $failure //= $error }
+            die $failure if defined $failure;
+            return $result;
+        }
+    );
 }
 
 =head1 NAME
@@ -2350,7 +2420,10 @@ exit evidence outlive a program that exits at once. Merged stdout and stderr
 are rendered by the terminal; there is no separate byte stream. Send input to
 L<LibTmux::Program/pane_id> with L</send_text> or L</send_keys>.
 
-C<environment> gives NAME/value pairs to the program. Each pair is an argument
+C<environment> gives NAME/value pairs to the program, unchanged also for names
+a shell uses itself, such as C<IFS>. A name is made of letters, digits and
+underscores and starts with no digit; another one throws
+L<LibTmux::X/InvalidArgument>. Each pair is an argument
 of the tmux command that starts it, so this host's process list shows the
 values while that command runs. tmux keeps the arguments of the process it
 starts as long as the pane exists, in C<#{pane_start_command}> and in the pane
@@ -2381,6 +2454,11 @@ it does from 3.7 when a format takes more than 100 ms
 gives none before the command timeout. The pane stays when tmux does not
 answer the removal either. A daemon that takes the socket during the start
 throws L<LibTmux::X/StaleReference>, and its panes are left alone.
+
+Signal handlers of yours do not run during the start, and run right after it.
+When one of them dies, the pane is removed and its exception rethrown. Once you
+have the handle the pane is yours to close. A signal without a handler, or a
+handler that calls C<exit>, ends this process and can leave the pane.
 
     my $program = $server->start_program(command => ['make', 'test']);
 
@@ -2572,6 +2650,13 @@ C<signal>, C<signal_name>, C<output> and C<truncated>.
 A failure, including L<LibTmux::X/Timeout> when C<timeout> passes, is rethrown
 after the pane is removed. That ends a program that outlives its timeout only
 as L</close_program> describes: one that ignores C<HUP> keeps running.
+
+An exception from a signal handler of yours ends the wait and is rethrown in
+the same way. Handlers run during the wait, and not while the pane is created or
+removed: a signal that arrives then is delivered right after. A C<Ctrl-C> that
+reaches the whole process group does not stop the removal. When the method
+returns, your handlers are what they were before. A signal without a handler,
+or a handler that calls C<exit>, ends this process and leaves the pane.
 
 C<output> can lack the end of the output of a program that exits right after
 writing, and at times nearly all of it, as L</capture_program> explains.
