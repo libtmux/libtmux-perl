@@ -2429,10 +2429,11 @@ throws L<LibTmux::X/InvalidArgument>. When C<timeout> passes first the method
 throws L<LibTmux::X/Timeout> and leaves the program running, so wait again,
 call L</terminate_program>, or call L</close_program>.
 
-tmux then still reads what the program left in its terminal, until that closes.
-A child of the program can keep it open for as long as it runs, so the wait
-ends after half a second of this, or at C<timeout>. Under heavy load the end
-of the output can arrive later still.
+When the program has ended, tmux can still be reading what it left in its
+terminal. The wait returns once the terminal has closed, and at the latest half
+a second after it saw the exit, or at C<timeout>: a child of the program can
+keep the terminal open for as long as it runs. Under heavy load the end of the
+output can arrive later still.
 
     my $exit = $server->wait_program(program => $program, timeout => 60);
 
