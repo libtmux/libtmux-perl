@@ -85,6 +85,29 @@ sub program_calls ($class, $server) {
     );
 }
 
+# Put a readlink of our own before the others in the PATH of the jobs tmux runs.
+# It runs the shell code given and says when it starts and ends. Return code
+# that waits for either, and whether it came.
+sub job_readlink ($class, $server, $root, $code) {
+    my $path = "$root/jobs";
+    mkdir $path;
+    open my $script, '>', "$path/readlink" or die "readlink: $!\n";
+    print {$script} "#!/bin/sh\n: > '$path/starts'\n$code\n: > '$path/ends'\n";
+    close $script;
+    chmod 0755, "$path/readlink" or die "readlink: $!\n";
+    $server->cmd(
+        'set-environment', '-g',
+        'PATH',            "$path:/usr/local/bin:/usr/bin:/bin"
+    );
+    return sub ($what, $pause = sub { select undef, undef, undef, 0.01 }) {
+        for (1 .. 500) {
+            return !!unlink "$path/$what" if -e "$path/$what";
+            $pause->();
+        }
+        return false;
+    };
+}
+
 # Run Perl code in a process group of its own. Once ready, interrupt the group
 # again and again, as Ctrl-C in a terminal does, and return whether the process
 # then ended by itself.

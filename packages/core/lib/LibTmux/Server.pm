@@ -685,8 +685,17 @@ sub _respawned ($row, $own, $id) {
 
 # Whether the daemon runs in our PID namespace. One in another container can
 # answer on the same socket, and its process IDs name other processes here.
+#
+# The job is the condition of an if-shell, and not a run-shell that prints the
+# link. From 3.5 to 3.7c tmux ends, with every session, when it prints what a
+# run-shell job wrote, or that it failed, to a client that is gone. It prints
+# neither for if-shell, and runs no command of a client that is gone.
+# https://github.com/tmux/tmux/blob/3.7c/cmd-run-shell.c#L78-L105
+# https://github.com/tmux/tmux/blob/3.7c/cmd-if-shell.c#L137-L175
 sub _local_op ($self, $program) {
     my $link = '/proc/self/ns/pid';
+    my $here = readlink($link) // return LibTmux::Operation->value(false);
+    my $yes  = 'libtmux-local';
     my $ask  = $self->_guarded_op(
         sub {
             $self->_identity_op->then(
@@ -696,15 +705,19 @@ sub _local_op ($self, $program) {
                         unless $identity->{generation} eq $program->generation;
                     $self->_chain_op(
                         _guard(undef, $identity, qw(pid start_time)),
-                        ['run-shell', "readlink $link"]);
+                        [
+                            'if-shell',
+                            qq(test "\$(readlink $link)" = '$here'),
+                            "display-message -p $yes"
+                        ]
+                    );
                 }
             );
         }
     );
     return $self->_reply_op($ask)->then(
         sub ($reply) {
-            my $here = readlink($link) // return false;
-            return !!grep { $_ eq "$here\n" } split /^/, $reply->{text};
+            return !!grep { $_ eq "$yes\n" } split /^/, $reply->{text};
         }
     );
 }
@@ -2499,6 +2512,13 @@ call. It can print, fail or take its time: the start goes by what tmux answers
 and still returns the program. A pane such a hook adds is not the program's
 and stays after L</close_program>, with its window and session.
 
+Before 3.8 keep a C<run-shell> job in a hook silent, and let it exit with 0.
+There tmux ends, with every session, when it reports what such a job printed,
+or that it failed, to a tmux command that is gone by then
+(L<cmd-run-shell.c|https://github.com/tmux/tmux/blob/3.7c/cmd-run-shell.c#L78-L105>).
+A command timeout, a cancelled Future and the end of this process all end the
+tmux command that set the hook off.
+
 A failure after the pane exists removes it and rethrows. The placeholder bears
 a mark of its own, so the pane is found even when tmux cuts its answer off, as
 it does from 3.7 when a format takes more than 100 ms
@@ -2658,9 +2678,9 @@ not what the pane holds now. So a program that closed its terminal is still
 signalled, and a process that somebody else put in the pane, or that got the
 ID later, never is.
 
-The start time comes from F</proc>, and the tmux server names its PID namespace
-with C<run-shell>. When F</proc> does not show the processes of this tmux
-server, as for a daemon in another container, the method throws
+The start time comes from F</proc>, and the tmux server compares its PID
+namespace with ours in an C<if-shell> job. When F</proc> does not show the
+processes of this tmux server, as for a daemon in another container, the method throws
 L<LibTmux::X/Transport> and signals nothing. A signal the system refuses to
 deliver, as for a process that now runs as another user, throws
 L<LibTmux::X/Transport> too.

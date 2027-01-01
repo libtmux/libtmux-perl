@@ -318,7 +318,7 @@ sub other_daemons () {
             }
         ],
         'terminate_program' => [
-            'run-shell',
+            'if-shell',
             sub ($server, $program) {
                 $server->terminate_program(program => $program);
             }
@@ -416,8 +416,9 @@ sub recorded_process ($server, $root, $version) {
             answered(
                 sub ($argv, $send) {
                     my $result = $send->();
-                    return $result unless sends($argv, 'run-shell');
-                    return bless {%$result, stdout => "pid:[1]\n"}, ref $result;
+                    return $result
+                        unless grep { /readlink/ } @$argv;
+                    return bless {%$result, stdout => ''}, ref $result;
                 },
                 sub { $server->terminate_program(program => $local) }
             );

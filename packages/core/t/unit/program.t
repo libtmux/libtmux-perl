@@ -38,9 +38,12 @@ sub commands ($argv) {
 }
 
 # What tmux prints for one command: a row for a format, by field name, and what
-# a job prints. The field that tells a program by its command is called own.
+# follows a job that finds the PID namespace it is asked for. The field that tells a program by its command is called own.
 sub row ($command, %value) {
-    return "$value{job}\n" if $command->[0] eq 'run-shell';
+    if ($command->[0] eq 'if-shell' && $command->[1] ne '-F') {
+        my ($print) = $command->[2] =~ /\Adisplay-message -p (\S+)\z/;
+        return $command->[1] =~ / = '\Q$value{job}\E'\z/ ? "$print\n" : '';
+    }
     my ($format) = grep { /#\{s/ } @$command;
     return '' unless defined $format && $command->[0] ne 'if-shell';
     my @names;
