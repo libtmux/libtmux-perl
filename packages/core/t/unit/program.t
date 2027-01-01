@@ -795,6 +795,11 @@ T2->is(
     'the byte bound starts at a row'
 );
 T2->is(
+    screen("ab\ncd\nef\n", 9, 6),
+    {output => "cd\nef\n", truncated => true},
+    'and keeps the first row that fits whole'
+);
+T2->is(
     screen("x\xc3\xa9\xc3\xa9\n", 9, 4),
     {output => "\xc3\xa9\n", truncated => true},
     'a row longer than the byte bound starts at a character'
