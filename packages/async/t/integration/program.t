@@ -153,12 +153,15 @@ LibTmuxFixture->run(
             or T2->diag($left->failure);
 
         # tmux has the exit, and its answers say the terminal is still open.
+        # Return the exit, whether the wait read again, and whether it ended
+        # long before a timeout of 20 seconds.
         my $known = sub ($hook, %args) {
             my $program =
                 $sync->start_program(command => ['/bin/sh', '-c', 'exit 7']);
             $sync->wait_program(program => $program, timeout => 10);
             my $submit = \&LibTmux::Async::Server::_submit;
             my $reads  = 0;
+            my $from   = time;
             no warnings 'redefine';
             local *LibTmux::Async::Server::_submit = sub ($self, $name, %to) {
                 $hook->($program, ++$reads);
@@ -168,23 +171,29 @@ LibTmuxFixture->run(
             };
             my $wait = $async->wait_program(program => $program, %args);
             $loop->await($wait);
+            my $early = time - $from < 10;
             $sync->close_program(program => $program);
             return [
                 $wait->is_done ? $wait->get->{exit_code} : $wait->failure,
-                $reads > 1
+                $reads > 1, $early
             ];
         };
         my $nothing = sub ($program, $reads) { };
-        T2->is($known->($nothing, timeout => 5),
-            [7, true],
-            'an async wait gives the output time and then reports the exit');
+        T2->is(
+            $known->($nothing, timeout => 20),
+            [7, true, true],
+            'an async wait gives the output time and then reports the exit'
+        );
         T2->is($known->($nothing, timeout => 0.45)->[0],
             7, 'an async wait whose time is over reports the exit it knows');
         my $kill = sub ($program, $reads) {
             $sync->kill_pane(pane => $program->pane_id) if $reads == 2;
         };
-        T2->is($known->($kill, timeout => 5),
-            [7, true], 'and so does one whose pane is gone at the next read');
+        T2->is(
+            $known->($kill, timeout => 20),
+            [7, true, true],
+            'and so does one whose pane is gone at the next read'
+        );
 
         my $slow = $async->run_program(
             command => ['/bin/sleep', '120'],

@@ -275,7 +275,7 @@ sub handled ($name, $daemon, %pane) {
     @kills = ();
     my $delivered = 0;
     local $SIG{CONT} = sub { $delivered++ };
-    my (@sent, $value, $error);
+    my (@sent, $guard, $value, $error);
     my %signal = $name eq 'terminate_program' ? (signal => 'CONT') : ();
     $server->operation($name, program => $pane{program} // $handle, %signal)
         ->run(
@@ -288,6 +288,8 @@ sub handled ($name, $daemon, %pane) {
                 return sub { };
             }
             push @sent, map { $_->[0] } @commands;
+            $guard //= join ' ', $commands[0]->@*
+                if $commands[0][0] eq 'if-shell';
             $done->(
                 result(stdout => join '', map { row($_, %value) } @commands));
             return sub { };
@@ -297,6 +299,7 @@ sub handled ($name, $daemon, %pane) {
         );
     return {
         sent      => \@sent,
+        guard     => $guard,
         value     => $value,
         error     => $error,
         delivered => $delivered
@@ -357,6 +360,11 @@ for my $case (
         [$stale ? 'LibTmux::X::StaleReference' : '', undef],
         "poll_program of a program $which"
     );
+}
+for my $name (qw(capture_program close_program)) {
+    T2->like(handled($name, '3.8')->{guard},
+        qr/\Q#{==:own,own}\E/,
+        "$name compares the command of the pane in the call that acts");
 }
 my $unseen =
     handled('terminate_program', '3.7', program => handle(started => undef));

@@ -35,13 +35,15 @@ sub left_children ($server) {
 }
 
 # tmux has the exit, and its answers say the terminal is still open. The hook
-# is called before each read.
+# is called before each read. Return the exit, whether the wait read again, and
+# whether it ended long before a timeout of 20 seconds.
 sub open_terminal ($server, $options, $hook = sub ($program, $reads) { }) {
     my $program =
         $server->start_program(command => ['/bin/sh', '-c', 'exit 7']);
     $server->wait_program(program => $program, timeout => 10);
     my $send  = \&LibTmux::Transport::run;
     my $reads = 0;
+    my $from  = time;
     my $exit;
     {
         no warnings 'redefine';
@@ -57,20 +59,27 @@ sub open_terminal ($server, $options, $hook = sub ($program, $reads) { }) {
         }
         catch ($error) { $exit = "$error" }
     }
+    my $early = time - $from < 10;
     $server->close_program(program => $program);
-    return [$exit, $reads > 1];
+    return [$exit, $reads > 1, $early];
 }
 
 sub known_exit ($server) {
-    T2->is(open_terminal($server, [timeout => 5]),
-        [7, true], 'a wait gives the output time and then reports the exit');
+    T2->is(
+        open_terminal($server, [timeout => 20]),
+        [7, true, true],
+        'a wait gives the output time and then reports the exit'
+    );
     T2->is(open_terminal($server, [timeout => 0.3])->[0],
         7, 'a wait whose time is over reports the exit it knows');
     my $pane = sub ($program, $reads) {
         $server->kill_pane(pane => $program->pane_id) if $reads == 2;
     };
-    T2->is(open_terminal($server, [timeout => 5], $pane),
-        [7, true], 'and so does one whose pane is gone at the next read');
+    T2->is(
+        open_terminal($server, [timeout => 20], $pane),
+        [7, true, true],
+        'and so does one whose pane is gone at the next read'
+    );
 }
 
 # The first row, the number of rows, and whether the run says some are missing.
