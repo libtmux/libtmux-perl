@@ -71,7 +71,7 @@ sub known_exit ($server) {
         [7, true, true],
         'a wait gives the output time and then reports the exit'
     );
-    T2->is(open_terminal($server, [timeout => 0.3])->[0],
+    T2->is(open_terminal($server, [timeout => 0.01])->[0],
         7, 'a wait whose time is over reports the exit it knows');
     my $pane = sub ($program, $reads) {
         $server->kill_pane(pane => $program->pane_id) if $reads == 2;
