@@ -377,9 +377,9 @@ for my $name (qw(poll capture terminate close)) {
         if $name eq 'terminate';
 }
 
-my %dead = (pane_dead => '1', pane_dead_status => '', pane_dead_signal => '');
+my %dead = (pane_dead => '0', pane_dead_status => '', pane_dead_signal => '');
 T2->is(LibTmux::Program::_exit({%dead}),
-    undef, 'a closed terminal with no wait status is not an exit');
+    undef, 'a program without a wait status has not ended');
 T2->is(
     LibTmux::Program::_exit({%dead, pane_dead_status => '7'}),
     {exit_code => 7, signal => undef, signal_name => undef},

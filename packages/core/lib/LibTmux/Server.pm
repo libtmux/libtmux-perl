@@ -653,7 +653,9 @@ sub _program_op ($self, $program, $any_release = false) {
                 message => 'program pane no longer exists')
                 unless $row->{pane_id} eq $program->pane_id;
             $row->{respawned} = _respawned($row, $own, $program->{process}{id})
-                || $gone && !length $row->{pane_pid} && !$row->{pane_dead};
+                || $gone
+                && !length $row->{pane_pid}
+                && !LibTmux::Program::_exit($row);
             return $row;
         }
     );
@@ -1300,9 +1302,14 @@ sub _prepare ($self, $name, %args) {
     }
     if ($name eq 'start_program') { return $self->_start_program_op(%args) }
     if ($name eq 'poll_program') {
-        return $self->_program_op($args{program})
-            ->then(\&_own_row)
-            ->then(\&LibTmux::Program::_exit);
+        return $self->_program_op($args{program})->then(\&_own_row)->then(
+            sub ($row) {
+
+                # Tells a wait that the terminal closed, so all output is in.
+                $args{-closed}->$* = $row->{pane_dead} if $args{-closed};
+                return LibTmux::Program::_exit($row);
+            }
+        );
     }
     if ($name eq 'capture_program') {
         return $self->_screen_op(
@@ -1727,13 +1734,30 @@ sub wait_program ($self, %args) {
     $self->_validate_options('wait_program', \%args);
     my $deadline = exists $args{timeout} ? _now() + $args{timeout} : undef;
     my $pause    = 0.01;
+    my ($ended, $settled);
     while (true) {
-        my $exit = $self->poll_program(program => $args{program});
-        return $exit if $exit;
-        my $left = defined $deadline ? $deadline - _now() : $pause;
+        my $closed;
+        try {
+            $ended = $self->_run(
+                $self->_operation(
+                    'poll_program',
+                    {program => $args{program}},
+                    -closed => \$closed
+                )
+            ) // $ended;
+        }
+        catch ($error) {
+            return $ended if $ended;
+            die $error;
+        }
+        my $now  = _now();
+        my $late = defined $deadline && $now >= $deadline;
+        $settled //= $now + LibTmux::Program::SETTLE if $ended;
+        return $ended if $ended && ($closed || $late || $now >= $settled);
         LibTmux::X::Timeout->throw(
             message => 'program still runs after the wait timeout')
-            if $left <= 0;
+            if $late;
+        my $left = defined $deadline ? $deadline - $now : $pause;
         select undef, undef, undef, $left < $pause ? $left : $pause;
         $pause = $pause < 0.1 ? $pause * 2 : 0.2;
     }
@@ -2339,6 +2363,9 @@ program's, and L</close_program> removes the pane. On 3.8 itself a pane emptied
 while the program runs still passes for the program's too, and the end reported
 is the program's own.
 
+The exit is exact, and the last output may still be on its way; give it time
+with L</wait_program>.
+
     my $exit = $server->poll_program(program => $program);
 
 versionadded: 0.004
@@ -2353,6 +2380,11 @@ C<timeout> is a number of seconds above zero and at most 86400; another value
 throws L<LibTmux::X/InvalidArgument>. When C<timeout> passes first the method
 throws L<LibTmux::X/Timeout> and leaves the program running, so wait again,
 call L</terminate_program>, or call L</close_program>.
+
+tmux then still reads what the program left in its terminal, until that closes.
+A child of the program can keep it open for as long as it runs, so the wait
+ends after half a second of this, or at C<timeout>. Under heavy load the end
+of the output can arrive later still.
 
     my $exit = $server->wait_program(program => $program, timeout => 60);
 

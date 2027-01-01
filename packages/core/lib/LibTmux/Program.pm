@@ -20,12 +20,15 @@ sub _signal ($text) {
     return ($number{$name}, $name);
 }
 
+# How long a wait gives tmux to read what an ended program left in its terminal.
+# A child of the program can keep that open, and tmux then never calls the pane
+# dead, though it has the status.
+# https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384
+use constant SETTLE => 0.5;
+
 sub _exit ($row) {
     my ($status, $signal) = $row->@{qw(pane_dead_status pane_dead_signal)};
-
-    # A closed terminal marks the pane dead before tmux has the wait status.
-    return undef
-        unless $row->{pane_dead} eq '1' && (length($status) || length($signal));
+    return undef unless length($status) || length($signal);
     return {exit_code => $status + 0, signal => undef, signal_name => undef}
         unless length $signal;
     my ($number, $name) = _signal($signal);

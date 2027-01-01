@@ -20,7 +20,10 @@ LibTmuxFixture->run(
             max_concurrent => 2
         );
         my $panes = sub {
-            [sort map { $_->id } $sync->snapshot->panes->@*]
+            [
+                sort split /\n/,
+                $sync->cmd('list-panes', '-a', '-F', '#{pane_id}')->stdout
+            ]
         };
         my $before = $panes->();
 
@@ -112,6 +115,52 @@ LibTmuxFixture->run(
             'async capture reads what the program printed'
         );
         $loop->await($async->close_program(program => $program));
+
+        # A child of the program holds its terminal when it has ended.
+        my $left = $async->run_program(
+            command => [
+                '/bin/sh', '-c',
+                '(trap "" HUP; exec timeout 3 yes) & sleep 0.1; exit 7'
+            ],
+            timeout => 2
+        );
+        $loop->await($left);
+        T2->is($left->is_done && $left->get->{exit_code},
+            7, 'an async run reports the exit of a program that left a child')
+            or T2->diag($left->failure);
+
+        # tmux has the exit, and its answers say the terminal is still open.
+        my $known = sub ($hook, %args) {
+            my $program =
+                $sync->start_program(command => ['/bin/sh', '-c', 'exit 7']);
+            $sync->wait_program(program => $program, timeout => 10);
+            my $submit = \&LibTmux::Async::Server::_submit;
+            my $reads  = 0;
+            no warnings 'redefine';
+            local *LibTmux::Async::Server::_submit = sub ($self, $name, %to) {
+                $hook->($program, ++$reads);
+                my $read = $self->$submit($name, %to);
+                $read->on_done(sub ($exit) { $to{-closed}->$* = false });
+                return $read;
+            };
+            my $wait = $async->wait_program(program => $program, %args);
+            $loop->await($wait);
+            $sync->close_program(program => $program);
+            return [
+                $wait->is_done ? $wait->get->{exit_code} : $wait->failure,
+                $reads > 1
+            ];
+        };
+        my $nothing = sub ($program, $reads) { };
+        T2->is($known->($nothing), [7, true],
+            'an async wait gives the output time and then reports the exit');
+        T2->is($known->($nothing, timeout => 0.45)->[0],
+            7, 'an async wait whose time is over reports the exit it knows');
+        my $kill = sub ($program, $reads) {
+            $sync->kill_pane(pane => $program->pane_id) if $reads == 2;
+        };
+        T2->is($known->($kill), [7, true],
+            'and so does one whose pane is gone at the next read');
 
         my $slow = $async->run_program(
             command => ['/bin/sleep', '120'],
