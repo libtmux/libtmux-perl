@@ -212,6 +212,15 @@ sub _failed ($error) {
     return {text => $error->result->stdout, error => $error};
 }
 
+# Whether to ask again after a reply without its whole record. tmux prints at
+# least an empty line for a record it cut off, also when a hook fails the call.
+# A failed call that printed nothing was refused.
+sub _again ($reply, $left) {
+    return true if $left > 1 && (!$reply->{error} || length $reply->{text});
+    die $reply->{error} if $reply->{error};
+    return false;
+}
+
 sub _record_op ($self, $target, $fields, $left = $ATTEMPTS) {
     return $self->_reply_op(
         $self->_cmd_op(
@@ -224,9 +233,9 @@ sub _record_op ($self, $target, $fields, $left = $ATTEMPTS) {
     )->then(
         sub ($reply) {
             my $row = _first_whole($reply->{text}, @$fields);
-            return $row         if $row;
-            die $reply->{error} if $reply->{error};
-            return $self->_record_op($target, $fields, $left - 1) if $left > 1;
+            return $row if $row;
+            return $self->_record_op($target, $fields, $left - 1)
+                if _again($reply, $left);
             LibTmux::X::Codec->throw(
                 message => "tmux gave no whole record in $ATTEMPTS replies: "
                     . join(' ', @$fields));
@@ -244,8 +253,8 @@ sub _identity_op ($self, $left = $ATTEMPTS) {
     )->catch(\&_failed)->then(
         sub ($reply) {
             my $row = _first_whole($reply->{text}, @fields);
-            die $reply->{error}                   if !$row && $reply->{error};
-            return $self->_identity_op($left - 1) if !$row && $left > 1;
+            return $self->_identity_op($left - 1)
+                if !$row && _again($reply, $left);
             LibTmux::X::Codec->throw(
                 message => 'expected one server identity row')
                 unless $row;
@@ -745,9 +754,8 @@ sub _screen_op ($self, $program, $lines, $bytes, $left = $ATTEMPTS) {
                 return LibTmux::Program::_screen(join('', @rows),
                     $lines, $bytes, LibTmux::Program::_dropped($row));
             }
-            die $reply->{error} if $reply->{error};
             return $self->_screen_op($program, $lines, $bytes, $left - 1)
-                if $left > 1;
+                if _again($reply, $left);
             LibTmux::X::Codec->throw(
                 message => "tmux gave no whole record in $ATTEMPTS replies: "
                     . join(' ', @history));

@@ -104,23 +104,30 @@ sub cut_answers ($server, $keep) {
 
     # The command that starts the program is sent once, so its answer is left
     # whole here.
-    my %asked;
-    my $exit = answered(
-        sub ($argv, $send) {
-            my $result = $send->();
-            return $asked{"@$argv"}++ % 2 || sends($argv, 'respawn-pane')
-                ? $result
-                : cut($result);
-        },
-        sub {
-            outcome(sub { $server->run_program(@exits)->{exit_code} });
-        }
-    );
-    T2->is(
-        [$exit, holders($server)],
-        [7,     $before],
-        'a run asks again for each record that was cut off'
-    );
+    for my $hook (false, true) {
+        $server->cmd('set-hook', '-g',
+            'after-display-message', 'run-shell "exit 1"')
+            if $hook;
+        my %asked;
+        my $exit = answered(
+            sub ($argv, $send) {
+                my $result = $send->();
+                return $asked{"@$argv"}++ % 2 || sends($argv, 'respawn-pane')
+                    ? $result
+                    : cut($result);
+            },
+            sub {
+                outcome(sub { $server->run_program(@exits)->{exit_code} });
+            }
+        );
+        $server->cmd('set-hook', '-gu', 'after-display-message') if $hook;
+        T2->is(
+            [$exit, holders($server)],
+            [7,     $before],
+            'a run asks again for each record that was cut off'
+                . ($hook ? ' when a hook fails the call too' : '')
+        );
+    }
 
     my $start =
         sub { $server->start_program(command => ['/bin/sleep', '120']) };
