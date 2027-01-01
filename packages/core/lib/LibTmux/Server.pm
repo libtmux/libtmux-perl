@@ -2687,6 +2687,11 @@ octets were left out, and when the program left the terminal on its alternate
 screen, which covers the last rows printed before it. What a program showed
 there is gone once it leaves that screen, and nothing tells so.
 
+tmux first sends all rows that C<lines> asks for, and C<max_bytes> cuts them
+here. When they exceed C<max_output> of L</new>, 8 MiB by default, the method
+throws L<LibTmux::X/OutputLimit>, and L</run_program> does too, without the exit
+it has read. Raise C<max_output> along with C<lines>.
+
 C<truncated> is also true when the program has ended and tmux has not yet read
 its terminal empty: the end of the output can then be missing. A child that
 prints without a pause keeps it so.
