@@ -540,6 +540,38 @@ T2->is(
         'a handler that the caller sets in the meantime stays');
 }
 
+# A signal comes just before signals are blocked, and its handler dies when they
+# are.
+{
+    local $SIG{USR1} = sub { };
+    my $set    = \&POSIX::sigprocmask;
+    my $number = POSIX::SIGUSR1();
+    my ($none, $mask) = map { POSIX::SigSet->new } 1, 2;
+    my $caught;
+    {
+        no warnings 'redefine';
+        local *POSIX::sigprocmask = sub ($how, $signals, @old) {
+            $set->($how, $signals, @old);
+            die "interrupted\n"
+                if $how == POSIX::SIG_BLOCK() && $signals->ismember($number);
+        };
+        try {
+            LibTmux::Server::_hold(sub ($let) { })
+        }
+        catch ($error) { $caught = $error }
+    }
+    $set->(POSIX::SIG_BLOCK(), $none, $mask);
+    T2->is(
+        [$caught,         $mask->ismember($number)],
+        ["interrupted\n", 0],
+        'a handler that dies as signals are blocked leaves none blocked'
+    );
+    $set->(
+        POSIX::SIG_UNBLOCK(), POSIX::SigSet->new($number),
+        POSIX::SigSet->new
+    );
+}
+
 # Two signals come all the time, and both handlers die, so some come while the
 # handlers are replaced and put back.
 {
@@ -551,17 +583,21 @@ T2->is(
     my $sender = fork // die "fork: $!\n";
     if (!$sender) {
         my $end = time + 20;
-        while (time < $end && kill $names[rand 2], $parent) {
-            select undef, undef, undef, 0.00001;
+        while (time < $end) {
+            for my $name (@names) {
+                CORE::kill($name, $parent) or POSIX::_exit(0);
+            }
+            select undef, undef, undef, 0.00001 * rand;
         }
         POSIX::_exit(0);
     }
     our $inside = false;
     my %wrong;
-    my $early   = false;
+    my ($early, $came) = (false, 0);
     my %handler = map {
         my $name = $_;
         $name => sub {
+            $came++;
             $wrong{'ran early'}++ if $early;
             die "$name\n"         if $inside;
         }
@@ -594,13 +630,16 @@ T2->is(
         }
         $wrong{'left blocked'}++ if $mask->ismember(POSIX::SIGUSR1());
     }
-    kill KILL => $sender;
+    CORE::kill('KILL', $sender);
     waitpid $sender, 0;
     @SIG{@names} = ('IGNORE') x 2;
     @SIG{@names} = ('DEFAULT') x 2;
     POSIX::sigprocmask(POSIX::SIG_SETMASK(), $was);
-    T2->is(\%wrong, {},
-        'handlers and the signal mask are put back whenever a signal comes');
+    T2->is(
+        [\%wrong, $came > 100],
+        [{},      true],
+        'handlers and the signal mask are put back whenever a signal comes'
+    );
 }
 
 # A capture with the rows tmux keeps above the screen, its limit, whether the
