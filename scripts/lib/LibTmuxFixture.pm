@@ -94,8 +94,9 @@ sub interrupted ($class, $ready, $code, @args) {
     if (!$pid) {
         setpgrp 0, 0;
         open STDERR, '>', '/dev/null';
-        exec $^X, (map { "-I$_" } grep { !ref } @INC), '-e', $code, @args;
-        POSIX::_exit(127);
+        my @command =
+            ($^X, (map { "-I$_" } grep { !ref } @INC), '-e', $code, @args);
+        exec {$^X} @command or POSIX::_exit(127);
     }
     my $began;
     for (1 .. 15_000) {
