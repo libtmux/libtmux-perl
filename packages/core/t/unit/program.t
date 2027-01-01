@@ -425,6 +425,18 @@ T2->is(
         'a process that ended and is not reaped yet does not run'
     );
     waitpid $pid, 0;
+
+    # /proc showed the placeholder or it did not, and the program is gone.
+    my $started = sub ($placeholder) {
+        my $row = {'@libtmux_program' => "$pid true ."};
+        return LibTmux::Server::_became(handle(started => $placeholder), $row)
+            ->{process}{started};
+    };
+    T2->is(
+        [map { $started->($_) } 456, undef],
+        ['',                         undef],
+        'a program that ended unseen is told from one /proc never shows'
+    );
 }
 
 my %dead = (pane_dead => '0', pane_dead_status => '', pane_dead_signal => '');
