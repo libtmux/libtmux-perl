@@ -1,12 +1,16 @@
 use v5.44;
 use Test2::V1;
+use JSON::PP ();
 use LibTmuxFixture;
+
+my $json  = JSON::PP->new->canonical->allow_nonref;
+my @drawn = LibTmuxFixture->drawn;
 
 # What a run returns, or the failure it throws.
 sub ran ($server, $script, @options) {
     try {
         return $server->run_program(
-            command => ['/bin/sh', '-c', $script],
+            command => ['/bin/sh', '-c', $script, 'sh', @drawn],
             timeout => 10,
             @options
         );
@@ -69,6 +73,75 @@ sub known_exit ($server) {
         [7, true], 'and so does one whose pane is gone at the next read');
 }
 
+# The first row, the number of rows, and whether the run says some are missing.
+sub rows ($server, $script, @options) {
+    my $run  = ran($server, "$script; \"\$@\"", @options);
+    my @rows = split /\n/, $run->{output};
+    return [substr($rows[0] // '', 0, 4), scalar @rows, $run->{truncated}];
+}
+
+sub missing_rows ($server) {
+    my $wide = 'for i in $(seq 101 160); do printf "%03d%0397d\n" $i 0; done';
+    my $part = rows($server, $wide, lines => 50);
+    T2->ok(
+        scalar(
+            $part->[0] =~ /\A1[0-9][0-9]0\z/ && $part->[1] < 50 && $part->[2]
+        ),
+        'rows above a capture that starts inside a long line are told'
+    ) or T2->diag($json->encode($part));
+    T2->is(
+        rows($server, $wide),
+        ['1010', 60, false],
+        'and long lines that are all there are whole'
+    );
+    my $covered = rows($server,
+        'seq 101 200; printf "\033[?1049h\033[H"; echo alternate');
+    T2->ok($covered->[2], 'rows that the alternate screen covers are told')
+        or T2->diag($json->encode($covered));
+    T2->is(
+        rows($server, 'seq 101 200; printf "\033[?1049h\033[?1049l"'),
+        ['101', 100, false],
+        'and are there again when the program has left that screen'
+    );
+
+    # tmux drops the oldest rows of a full history and tells nobody.
+    $server->cmd('set-option', '-g', 'history-limit', '50');
+    my $lost = rows($server, 'seq 1 200', lines => 1000);
+    T2->ok(
+        scalar($lost->[1] < 200 && $lost->[2]),
+        'rows that tmux dropped are told'
+    ) or T2->diag($json->encode($lost));
+    T2->is(
+        rows($server, 'seq 1 60', lines => 1000),
+        ['1', 60, false],
+        'and a history that lost none is whole'
+    );
+    $server->cmd('set-option', '-gu', 'history-limit');
+}
+
+# What tmux says about the rows is cut off once, and the program's own last
+# rows look like it.
+sub rows_like_a_record ($server) {
+    my $text = "0\t2000\t0\t9\n0\t2000\t1\t24\t9\n";
+    my $send = \&LibTmux::Transport::run;
+    my $cut;
+    no warnings 'redefine';
+    local *LibTmux::Transport::run = sub ($class, %request) {
+        my $result = $class->$send(%request);
+        return $result
+            if $cut || !grep { $_ eq 'capture-pane' } $request{argv}->@*;
+        $cut = true;
+        my $stdout = $result->stdout =~ s/\t[^\n]*\n\z/\t\n/r;
+        return bless {%$result, stdout => $stdout}, ref $result;
+    };
+    my $run = ran($server, qq(printf "$text"; "\$@"));
+    T2->is(
+        [$run->@{qw(output truncated)}, $cut],
+        [$text, false, true],
+        'rows that look like a record of tmux stay in the output'
+    );
+}
+
 LibTmuxFixture->run(
     sub ($server, $root) {
         $server->new_session(
@@ -82,6 +155,8 @@ LibTmuxFixture->run(
             unless $server->at_least($version, '3.7');
         left_children($server);
         known_exit($server);
+        missing_rows($server);
+        rows_like_a_record($server);
     },
     timeout => 5
 );

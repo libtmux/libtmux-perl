@@ -1,10 +1,7 @@
 use v5.44;
 use Test2::V1;
 use Scalar::Util qw(blessed);
-use JSON::PP     ();
 use LibTmuxFixture;
-
-my $json = JSON::PP->new->canonical->allow_nonref;
 
 sub failure ($code, $type, $label) {
     my $caught;
@@ -258,30 +255,6 @@ sub older_daemon ($server, $version) {
     );
     T2->is(holders($server), $before,
         'and removes the pane it created on an older daemon');
-}
-
-# tmux drops the oldest rows of a full history and tells nobody.
-sub dropped_rows ($server) {
-    my @drawn = LibTmuxFixture->drawn;
-    $server->cmd('set-option', '-g', 'history-limit', '50');
-    my $printed = sub ($rows) {
-        my $run = $server->run_program(
-            command => ['/bin/sh', '-c', 'seq 1 "$0"; "$@"', $rows, @drawn],
-            lines   => 1000,
-            timeout => 10
-        );
-        return [scalar(() = $run->{output} =~ /\n/g), $run->{truncated}];
-    };
-    my $lost = $printed->(200);
-    T2->ok(scalar($lost->[0] < 200 && $lost->[1]),
-        'a run whose first rows tmux dropped says rows were left out')
-        or T2->diag($json->encode($lost));
-    T2->is(
-        $printed->(60),
-        [60, false],
-        'and one whose rows are all there says so'
-    );
-    $server->cmd('set-option', '-gu', 'history-limit');
 }
 
 # Another daemon takes the socket just before a command is sent. Its panes
@@ -628,7 +601,6 @@ LibTmuxFixture->run(
         respawned($server, $root, $version);
         cancelled_late($server);
         user_hooks($server, $keep);
-        dropped_rows($server);
         older_daemon($server, $version);
         other_daemons();
     }

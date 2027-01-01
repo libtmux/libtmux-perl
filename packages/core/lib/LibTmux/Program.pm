@@ -73,22 +73,30 @@ sub _reaped ($recorded) {
 
 # Whether tmux can have dropped rows. A scroll that finds the history full
 # drops a tenth of it, and at least one row, and then adds one; nothing counts
-# what is gone. So a history shorter than that has lost none. A pane without
-# history loses the top row whenever its last row is left.
+# what is gone. So a history shorter than that has lost none, and a pane that
+# keeps none can have lost any.
 # https://github.com/tmux/tmux/blob/3.7/grid.c#L384-L445
 sub _dropped ($row) {
-    my $full = $row->{history_limit};
-    return $row->{cursor_y} >= $row->{pane_height} - 1 unless $full;
+    my $full = $row->{history_limit} || return true;
     return $row->{history_size} > $full - (int($full / 10) || 1);
 }
 
-# Keep the last rows and bytes, starting at a row or at least a character.
-sub _screen ($bytes, $lines, $max_bytes, $dropped = false) {
+# Keep the last rows and bytes of a capture that reaches as many rows above the
+# screen as it may keep, starting at a row or at least a character. Nothing
+# shows the rows that the alternate screen covers.
+sub _screen ($bytes, $row, $lines, $max_bytes) {
     $bytes =~ s/\n+\z/\n/;
     $bytes = '' if $bytes eq "\n";
     my @rows      = split /^/, $bytes;
-    my $truncated = $dropped || @rows > $lines;
-    @rows = @rows[-$lines .. -1] if @rows > $lines;
+    my $above     = $row->{history_size} > $lines;
+    my $truncated = $above || $row->{alternate_on} || _dropped($row);
+
+    # Joined rows are fewer, and the first can be the end of a longer one.
+    shift @rows if $above && @rows > 1 && @rows <= $lines;
+    if (@rows > $lines) {
+        @rows      = @rows[-$lines .. -1];
+        $truncated = true;
+    }
     my $output = join '', @rows;
     my $cut    = length($output) - $max_bytes;
     if ($cut > 0) {
@@ -98,7 +106,7 @@ sub _screen ($bytes, $lines, $max_bytes, $dropped = false) {
         $output =~ s/\A[^\n]*\n(?=.)//s || $output =~ s/\A[\x80-\xBF]+//
             unless $at_row;
     }
-    return {output => $output, truncated => $truncated};
+    return {output => $output, truncated => !!$truncated};
 }
 
 =head1 NAME

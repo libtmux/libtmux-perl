@@ -396,53 +396,50 @@ T2->is(
     'a signal number and a signal name in either case are the same signal'
 );
 
+# A capture with the rows tmux keeps above the screen, its limit, and whether
+# the alternate screen shows.
+sub screen ($bytes, $lines, $max_bytes, $size = 0, $limit = 2000, $on = 0) {
+    return LibTmux::Program::_screen(
+        $bytes,
+        {
+            history_size  => $size,
+            history_limit => $limit,
+            alternate_on  => $on
+        },
+        $lines,
+        $max_bytes
+    );
+}
 T2->is(
-    LibTmux::Program::_screen("a\nb\nc\n\n\n", 2, 100),
+    screen("a\nb\nc\n\n\n", 2, 100),
     {output => "b\nc\n", truncated => true},
     'the last rows are kept and blank rows after them are dropped'
 );
 T2->is(
     [
-        map {
-            LibTmux::Program::_dropped(
-                {
-                    history_size  => $_->[0],
-                    history_limit => $_->[1],
-                    cursor_y      => $_->[2],
-                    pane_height   => 24
-                }
-                )
-                ? 1
-                : 0
-        } (
-            [1800, 2000, 23],
-            [1801, 2000, 23],
-            [4,    5,    23],
-            [5,    5,    23],
-            [0,    0,    22],
-            [0,    0,    23]
-        )
+        map { screen("a\n", 9999, 100, @$_)->{truncated} ? 1 : 0 }
+            ([1800, 2000], [1801, 2000], [4, 5], [5, 5], [0, 0], [0, 2000, 1])
     ],
-    [0, 1, 0, 1, 0, 1],
-    'a history as long as tmux leaves one it cut can have lost rows'
+    [0, 1, 0, 1, 1, 1],
+    'rows tmux can have dropped or covered are reported'
 );
 T2->is(
-    LibTmux::Program::_screen("a\nb\n", 2, 100, true),
-    {output => "a\nb\n", truncated => true},
-    'rows tmux can have dropped are reported'
-);
-T2->is(
-    LibTmux::Program::_screen("a\nb\n", 2, 100),
+    screen("a\nb\n", 2, 100, 2),
     {output => "a\nb\n", truncated => false},
     'output inside both bounds is whole'
 );
 T2->is(
-    LibTmux::Program::_screen("ab\ncd\nef\n", 9, 5),
+    screen("end of a\nb\n", 2, 100, 3),
+    {output => "b\n", truncated => true},
+    'rows above the capture are reported, and the first row can be cut'
+);
+T2->is(
+    screen("ab\ncd\nef\n", 9, 5),
     {output => "ef\n", truncated => true},
     'the byte bound starts at a row'
 );
 T2->is(
-    LibTmux::Program::_screen("x\xc3\xa9\xc3\xa9\n", 9, 4),
+    screen("x\xc3\xa9\xc3\xa9\n", 9, 4),
     {output => "\xc3\xa9\n", truncated => true},
     'a row longer than the byte bound starts at a character'
 );

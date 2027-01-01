@@ -742,32 +742,30 @@ sub _screen_op ($self, $program, $lines, $bytes, $left = $ATTEMPTS) {
 
     # tmux reads the count as an int and, given one it cannot read, captures
     # the visible screen alone.
-    my $from    = $lines < 2**31 ? $lines : 2**31 - 1;
-    my @history = qw(history_size history_limit cursor_y pane_height pid);
+    my $from   = $lines < 2**31 ? $lines : 2**31 - 1;
+    my @fields = qw(history_size history_limit alternate_on pid);
+
+    # The program's rows end where the record starts. It can print rows that
+    # look like one, but not with a mark made for this call.
+    my $mark    = _mark();
     my $capture = sub {
         ['capture-pane', '-p', '-J', '-t', $pane, '-S', -$from],
-            [
-            'display-message', '-p',
-            '-t',              $pane,
-            LibTmux::Codec->format(@history)
-            ];
+            ['display-message', '-p', '-t', $pane,
+            "$mark\t" . _format(@fields)];
     };
     return $self->_reply_op($self->_held_op($program, $capture))->then(
         sub ($reply) {
-
-            # The rows end where the last record starts: the program can have
-            # printed a line that looks like one.
-            my @rows = split /^/, $reply->{text};
-            while (@rows) {
-                my $row = _whole(pop @rows, @history) // next;
-                return LibTmux::Program::_screen(join('', @rows),
-                    $lines, $bytes, LibTmux::Program::_dropped($row));
+            if ($reply->{text} =~ /\A(.*^|)\Q$mark\E\t([^\n]*\n)/ms) {
+                my ($screen, $record) = ($1, $2);
+                my $row = _whole($record, @fields);
+                return LibTmux::Program::_screen($screen, $row, $lines, $bytes)
+                    if $row;
             }
             return $self->_screen_op($program, $lines, $bytes, $left - 1)
                 if _again($reply, $left);
             LibTmux::X::Codec->throw(
                 message => "tmux gave no whole record in $ATTEMPTS replies: "
-                    . join(' ', @history));
+                    . join(' ', @fields));
         }
     );
 }
@@ -2398,19 +2396,25 @@ Read the end of what the L<LibTmux::Program> printed and return a hash
 reference with C<output> and C<truncated>. C<output> holds raw terminal octets:
 at most the last C<lines> rows, default 2000, and at most the last
 C<max_bytes> octets, default 1 MiB, starting at a row when one fits. Wrapped
-rows are joined and blank rows after the last text are dropped. C<truncated>
-is true when rows or octets were left out.
+rows are joined, so a history of long lines gives fewer than C<lines>, and
+blank rows after the last text are dropped. C<truncated> is true when rows or
+octets were left out, and when the program left the terminal on its alternate
+screen, which covers the last rows printed before it. What a program showed
+there is gone once it leaves that screen, and nothing tells so.
 
 Rows that scrolled past the C<history-limit> of the pane are gone. tmux then
 drops a tenth of the history at a time and does not count it
 (L<grid.c|https://github.com/tmux/tmux/blob/3.7/grid.c#L384-L445>), so
 C<truncated> is also true for a history filled to more than nine tenths, where
-rows can have been dropped. Resizing the pane to wrap fewer rows and clearing
-its history can hide such a loss. What a hook of yours on C<capture-pane>
-prints is in C<output>.
+rows can have been dropped, and for a pane that keeps none. Resizing the pane
+to wrap fewer rows and clearing its history can hide such a loss. What a hook
+of yours on C<capture-pane> prints is in C<output>.
 
 The read works while the program runs and after it exits, until
 L</close_program>.
+
+What a child of the program prints is in C<output> too, as far as tmux has read
+it by then.
 
 The end of a program's output can be missing when the program exits right
 after writing, and no tmux release that runs a program rules it out. In two
