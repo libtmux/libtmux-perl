@@ -285,7 +285,7 @@ LibTmuxFixture->run(
 
         # A terminal interrupts the process group of a run, and with it what
         # the library uses to start tmux.
-        my $ended = LibTmuxFixture->interrupted(
+        my $alone = LibTmuxFixture->interrupted(
             sub { $panes->()->@* > $before->@* },
             join("\n",
                 'use v5.44; use IO::Async::Loop::Ppoll;',
@@ -301,7 +301,7 @@ LibTmuxFixture->run(
             LibTmuxFixture->test_tmux
         );
         T2->is(
-            [$ended, $panes->()],
+            [$alone, $panes->()],
             [true,   $before],
             'a run is removed while a terminal interrupts its process group'
         );
