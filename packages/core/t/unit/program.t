@@ -377,6 +377,36 @@ T2->is(
     'the last rows are kept and blank rows after them are dropped'
 );
 T2->is(
+    [
+        map {
+            LibTmux::Program::_dropped(
+                {
+                    history_size  => $_->[0],
+                    history_limit => $_->[1],
+                    cursor_y      => $_->[2],
+                    pane_height   => 24
+                }
+                )
+                ? 1
+                : 0
+        } (
+            [1800, 2000, 23],
+            [1801, 2000, 23],
+            [4,    5,    23],
+            [5,    5,    23],
+            [0,    0,    22],
+            [0,    0,    23]
+        )
+    ],
+    [0, 1, 0, 1, 0, 1],
+    'a history as long as tmux leaves one it cut can have lost rows'
+);
+T2->is(
+    LibTmux::Program::_screen("a\nb\n", 2, 100, true),
+    {output => "a\nb\n", truncated => true},
+    'rows tmux can have dropped are reported'
+);
+T2->is(
     LibTmux::Program::_screen("a\nb\n", 2, 100),
     {output => "a\nb\n", truncated => false},
     'output inside both bounds is whole'

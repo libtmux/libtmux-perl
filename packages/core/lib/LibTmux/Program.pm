@@ -61,13 +61,24 @@ sub _running ($recorded) {
         && $process->{state} !~ /[XxZ]/;
 }
 
+# Whether tmux can have dropped rows. A scroll that finds the history full
+# drops a tenth of it, and at least one row, and then adds one; nothing counts
+# what is gone. So a history shorter than that has lost none. A pane without
+# history loses the top row whenever its last row is left.
+# https://github.com/tmux/tmux/blob/3.7/grid.c#L384-L445
+sub _dropped ($row) {
+    my $full = $row->{history_limit};
+    return $row->{cursor_y} >= $row->{pane_height} - 1 unless $full;
+    return $row->{history_size} > $full - (int($full / 10) || 1);
+}
+
 # Keep the last rows and bytes, starting at a row or at least a character.
-sub _screen ($bytes, $lines, $max_bytes) {
+sub _screen ($bytes, $lines, $max_bytes, $dropped = false) {
     $bytes =~ s/\n+\z/\n/;
     $bytes = '' if $bytes eq "\n";
     my @rows      = split /^/, $bytes;
-    my $truncated = @rows > $lines;
-    @rows = @rows[-$lines .. -1] if $truncated;
+    my $truncated = $dropped || @rows > $lines;
+    @rows = @rows[-$lines .. -1] if @rows > $lines;
     my $output = join '', @rows;
     my $cut    = length($output) - $max_bytes;
     if ($cut > 0) {

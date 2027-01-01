@@ -709,6 +709,42 @@ sub _held_op ($self, $program, $commands) {
     );
 }
 
+sub _screen_op ($self, $program, $lines, $bytes, $left = $ATTEMPTS) {
+    my $pane = $program->pane_id;
+
+    # tmux reads the count as an int and, given one it cannot read, captures
+    # the visible screen alone.
+    my $from    = $lines < 2**31 ? $lines : 2**31 - 1;
+    my @history = qw(history_size history_limit cursor_y pane_height pid);
+    my $capture = sub {
+        ['capture-pane', '-p', '-J', '-t', $pane, '-S', -$from],
+            [
+            'display-message', '-p',
+            '-t',              $pane,
+            LibTmux::Codec->format(@history)
+            ];
+    };
+    return $self->_reply_op($self->_held_op($program, $capture))->then(
+        sub ($reply) {
+
+            # The rows end where the last record starts: the program can have
+            # printed a line that looks like one.
+            my @rows = split /^/, $reply->{text};
+            while (@rows) {
+                my $row = _whole(pop @rows, @history) // next;
+                return LibTmux::Program::_screen(join('', @rows),
+                    $lines, $bytes, LibTmux::Program::_dropped($row));
+            }
+            die $reply->{error} if $reply->{error};
+            return $self->_screen_op($program, $lines, $bytes, $left - 1)
+                if $left > 1;
+            LibTmux::X::Codec->throw(
+                message => "tmux gave no whole record in $ATTEMPTS replies: "
+                    . join(' ', @history));
+        }
+    );
+}
+
 # tmux executes two or more arguments itself. It hands a single argument to a
 # shell, and writes its own PATH, PWD, SHELL and TMUX_PANE over the values -e
 # gives, so env starts those. env takes the environment as arguments: none of
@@ -1241,20 +1277,11 @@ sub _prepare ($self, $name, %args) {
             ->then(\&LibTmux::Program::_exit);
     }
     if ($name eq 'capture_program') {
-        my $lines = $args{lines}     // 2000;
-        my $bytes = $args{max_bytes} // 1024 * 1024;
-        my $pane  = $args{program}->pane_id;
-
-        # tmux reads the count as an int and, given one it cannot read,
-        # captures the visible screen alone.
-        my $from = $lines < 2**31 ? $lines : 2**31 - 1;
-        return $self->_held_op($args{program},
-            sub { ['capture-pane', '-p', '-J', '-t', $pane, '-S', -$from] })
-            ->then(
-            sub ($result) {
-                LibTmux::Program::_screen($result->stdout, $lines, $bytes);
-            }
-            );
+        return $self->_screen_op(
+            $args{program},
+            $args{lines}     // 2000,
+            $args{max_bytes} // 1024 * 1024
+        );
     }
     if ($name eq 'terminate_program') {
         my ($signal, $known) =
@@ -2314,8 +2341,15 @@ reference with C<output> and C<truncated>. C<output> holds raw terminal octets:
 at most the last C<lines> rows, default 2000, and at most the last
 C<max_bytes> octets, default 1 MiB, starting at a row when one fits. Wrapped
 rows are joined and blank rows after the last text are dropped. C<truncated>
-is true when rows or octets were left out. Rows that scrolled past the pane's
-tmux history limit are gone and are not counted.
+is true when rows or octets were left out.
+
+Rows that scrolled past the C<history-limit> of the pane are gone. tmux then
+drops a tenth of the history at a time and does not count it
+(L<grid.c|https://github.com/tmux/tmux/blob/3.7/grid.c#L384-L445>), so
+C<truncated> is also true for a history filled to more than nine tenths, where
+rows can have been dropped. Resizing the pane to wrap fewer rows and clearing
+its history can hide such a loss. What a hook of yours on C<capture-pane>
+prints is in C<output>.
 
 The read works while the program runs and after it exits, until
 L</close_program>.
