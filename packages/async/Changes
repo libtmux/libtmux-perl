@@ -6,6 +6,7 @@ Unreleased
     - Cancelling a start_program or run_program Future while the program is starting removes the pane the start created, and a program tmux had not been told to run yet is never run. close waits for the removal of a pane a cancelled start or run created before it stops the transport.
     - A start_program or run_program takes one place in the queue. A full queue refuses it with LibTmux::Async::X::QueueFull before anything is created, and delays its later commands, the removal of its pane included, but does not refuse them.
     - An exception from a callback on a start_program Future reaches the loop, and the program runs on.
+    - Operations read the daemon's identity again when tmux cuts the answer off, and take the answer when a hook in the same call fails or prints, as in LibTmux.
 
 0.003  2026-11-13
     - Link CPAN installation, native POD and the shared async API reference.

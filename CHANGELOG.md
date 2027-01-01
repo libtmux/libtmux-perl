@@ -31,6 +31,10 @@ upgrading.
   times in 1,000 runs of a program that printed 5,000 lines, on tmux 3.7, 3.7c
   and 3.8, and often on releases before 3.7. The exit code and signal are
   exact.
+- [`LibTmux`](packages/core/Changes) and
+  [`LibTmux-Async`](packages/async/Changes): every method reads the daemon's
+  identity again when tmux cuts the answer off, and takes the answer when a hook
+  in the same call fails or prints.
 - [`capabilities.json`](capabilities.json) records the tmux release each
   optional feature needs. It is generated from the registry the library
   refuses with. `program-argv` names `new_session`, `new_window` and

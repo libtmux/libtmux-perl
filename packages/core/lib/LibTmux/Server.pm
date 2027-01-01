@@ -2336,6 +2336,9 @@ on C<env>. A loader variable in tmux's own environment, such as
 C<LD_PRELOAD>, acts on both. C<env> cannot start a program whose name is C<->
 or holds C<=>; that throws L<LibTmux::X/InvalidArgument>.
 
+A program name without a slash is looked up in the C<PATH> this process runs
+tmux with, not in the daemon's, or in the one C<environment> names.
+
 The pane is created around a placeholder, a shell that waits, with
 C<remain-on-exit> on, and only then becomes the program, so the pane and the
 exit evidence outlive a program that exits at once. Merged stdout and stderr
@@ -2344,7 +2347,10 @@ L<LibTmux::Program/pane_id> with L</send_text> or L</send_keys>.
 
 C<environment> gives NAME/value pairs to the program. Each pair is an argument
 of the tmux command that starts it, so this host's process list shows the
-values while that command runs. Do not pass a secret this way.
+values while that command runs. tmux keeps the arguments of the process it
+starts as long as the pane exists, in C<#{pane_start_command}> and in the pane
+option C<@libtmux_program> this method sets: those are the program's own, and
+also the pairs where C<env> starts it. Do not pass a secret this way.
 
 A program that cannot be executed does not fail the start; it reads as a
 program that exited. Where tmux executes it, L</wait_program> returns
