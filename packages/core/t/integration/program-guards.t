@@ -295,6 +295,15 @@ sub other_daemons () {
                 $server->start_program(command => ['/bin/sleep', '60']);
             }
         ],
+        'a start in a session' => [
+            'new-window',
+            sub ($server, $program) {
+                $server->start_program(
+                    command => ['/bin/sleep', '60'],
+                    session => $program
+                );
+            }
+        ],
         'a cancelled start' => [
             'respawn-pane',
             sub ($server, $program) {

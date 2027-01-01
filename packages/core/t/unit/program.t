@@ -2,6 +2,7 @@ use v5.44;
 use Test2::V1;
 use Scalar::Util qw(blessed);
 use Errno        qw(EPERM ESRCH);
+use POSIX        ();
 
 # Every signal the library sends is recorded, and only one to this process is
 # delivered, so a guard that fails here cannot signal anything else.
@@ -393,6 +394,36 @@ for my $name (qw(poll capture terminate close)) {
     refused($attempt, ['display-message'], "${name}_program on daemon 3.6b");
     T2->is($attempt->{delivered}, 0, 'a refused terminate signals nothing')
         if $name eq 'terminate';
+}
+
+# The ID of a reaped process can belong to another one by now.
+T2->is(
+    [
+        map { defined LibTmux::Program::_recorded($$, $_)->{started} ? 1 : 0 }
+            getppid,
+        $$
+    ],
+    [1, 0],
+    'a process is recorded only as a child of the daemon'
+);
+{
+    my $pid = fork // die "fork: $!";
+    POSIX::_exit(0) unless $pid;
+    my $process;
+    for (1 .. 500) {
+        $process = LibTmux::Program::_process($pid);
+        last if $process->{state} eq 'Z';
+        select undef, undef, undef, 0.01;
+    }
+    T2->is(
+        [
+            $process->{state},
+            LibTmux::Program::_running({id => $pid, %$process}) ? 1 : 0
+        ],
+        ['Z', 0],
+        'a process that ended and is not reaped yet does not run'
+    );
+    waitpid $pid, 0;
 }
 
 my %dead = (pane_dead => '0', pane_dead_status => '', pane_dead_signal => '');
