@@ -5,6 +5,7 @@ use LibTmuxFixture;
 
 my $json  = JSON::PP->new->canonical->allow_nonref;
 my @drawn = LibTmuxFixture->drawn;
+my $counts;    # Whether tmux counts the rows its history drops.
 
 # What a run returns, or the failure it throws.
 sub ran ($server, $script, @options) {
@@ -113,7 +114,8 @@ sub missing_rows ($server) {
         'and are there again when the program has left that screen'
     );
 
-    # tmux drops the oldest rows of a full history and tells nobody.
+    # tmux drops the oldest rows of a full history. Only from 3.8 does it tell
+    # one that is nearly full from one that dropped some.
     $server->cmd('set-option', '-g', 'history-limit', '50');
     my $lost = rows($server, 'seq 1 200', lines => 1000);
     T2->ok(
@@ -125,7 +127,74 @@ sub missing_rows ($server) {
         ['1', 60, false],
         'and a history that lost none is whole'
     );
+    T2->is(
+        rows($server, 'seq 1 72', lines => 1000),
+        ['1', 72, $counts ? false : true],
+        'one that is nearly full is whole where tmux counts the rows'
+    );
     $server->cmd('set-option', '-gu', 'history-limit');
+}
+
+# A program prints rows and runs on. Return whether its capture says some are
+# missing, before and after another client did something to its pane.
+sub changed ($server, $limit, $rows, $change) {
+    $server->cmd('set-option', '-g', 'history-limit', $limit);
+    my $script  = "$rows; echo end; exec sleep 60";
+    my $program = $server->start_program(
+        width   => 80,
+        height  => 24,
+        command => ['/bin/sh', '-c', $script]
+    );
+    my $screen;
+    for (1 .. 500) {
+        $screen = $server->capture_program(program => $program);
+        last if $screen->{output} =~ /^end$/m;
+        select undef, undef, undef, 0.02;
+    }
+    $server->cmd(map { $_ eq 'PANE' ? $program->pane_id : $_ } @$change);
+    my $then = $server->capture_program(program => $program);
+    $server->terminate_program(program => $program, signal => 'KILL');
+    $server->close_program(program => $program);
+    $server->cmd('set-option', '-gu', 'history-limit');
+    return [map { $_->{truncated} } $screen, $then];
+}
+
+sub shrunk_history ($server) {
+    my $wide   = 'for i in $(seq 60); do printf "%0100d\n" $i; done';
+    my $resize = sub (@size) { ['resize-window', '-t', 'PANE', @size] };
+    T2->is(
+        changed($server, 50, 'seq 200', $resize->('-y', 40)),
+        [true, true],
+        'rows dropped before the pane got taller are told'
+    );
+    T2->is(
+        changed($server, 50, $wide, $resize->('-x', 200)),
+        [true, true],
+        'rows dropped before the pane got wider are told'
+    );
+    T2->is(
+        changed(
+            $server,   50,
+            'seq 200', ['set-option', '-g', 'history-limit', 2000]
+        ),
+        [true, true],
+        'rows dropped before the limit was raised are told'
+    );
+    T2->is(
+        changed($server, 2000, 'seq 100', $resize->('-y', 50)),
+        [false, false],
+        'and a pane that only got taller is whole'
+    );
+    T2->is(
+        changed($server, 2000, 'seq 10', $resize->('-x', 200, '-y', 50)),
+        [false, false],
+        'and so is one from which no row ever scrolled'
+    );
+    T2->is(
+        changed($server, 2000, 'seq 100', ['clear-history', '-t', 'PANE']),
+        [false, $counts ? true : false],
+        'a history that somebody cleared is told where tmux counts that'
+    );
 }
 
 # What tmux says about the rows is cut off once, and the program's own last
@@ -162,9 +231,11 @@ LibTmuxFixture->run(
             s/\n\z//r;
         return T2->pass("no program runs on tmux $version")
             unless $server->at_least($version, '3.7');
+        $counts = $server->at_least($version, '3.8');
         left_children($server);
         known_exit($server);
         missing_rows($server);
+        shrunk_history($server);
         rows_like_a_record($server);
     },
     timeout => 5

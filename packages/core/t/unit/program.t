@@ -466,19 +466,29 @@ T2->is(
     'a signal number and a signal name in either case are the same signal'
 );
 
-# A capture with the rows tmux keeps above the screen, its limit, and whether
-# the alternate screen shows.
-sub screen ($bytes, $lines, $max_bytes, $size = 0, $limit = 2000, $on = 0) {
-    return LibTmux::Program::_screen(
-        $bytes,
-        {
-            history_size  => $size,
-            history_limit => $limit,
-            alternate_on  => $on
-        },
-        $lines,
-        $max_bytes
+# A capture with the rows tmux keeps above the screen, its limit, whether the
+# alternate screen shows, and what differs from a pane of tmux 3.7 that stayed
+# as it was.
+sub screen ($bytes, $lines, $max_bytes, $size = 0, $limit = 2000,
+    $on = 0, %more)
+{
+    my %began = (
+        history_limit      => $limit,
+        history_generation => '',
+        pane_width         => 80,
+        pane_height        => 24
     );
+    my %now = (
+        %began,
+        history_size      => $size,
+        history_added     => '',
+        history_collected => '',
+        alternate_on      => $on,
+        %more
+    );
+    $began{history_generation} = 1 if length $now{history_generation};
+    return LibTmux::Program::_screen($bytes, \%now, $lines, $max_bytes,
+        \%began);
 }
 T2->is(
     screen("a\nb\nc\n\n\n", 2, 100),
@@ -492,6 +502,38 @@ T2->is(
     ],
     [0, 1, 0, 1, 1, 1],
     'rows tmux can have dropped or covered are reported'
+);
+T2->is(
+    [
+        map {
+            my ($size, %now) = @$_;
+            screen("a\n", 9999, 100, $size, 2000, 0, %now)->{truncated} ? 1 : 0
+        } (
+            [1700, pane_height   => 124],
+            [1701, pane_height   => 124],
+            [588,  pane_width    => 161],
+            [888,  pane_width    => 160],
+            [889,  pane_width    => 81],
+            [1800, pane_width    => 79],
+            [1801, history_limit => 9000]
+        )
+    ],
+    [0, 1, 1, 0, 1, 0, 1],
+    'rows dropped before the pane or its limit got larger are reported'
+);
+T2->is(
+    [
+        map {
+            my %count;
+            @count{qw(history_added history_collected history_generation)} =
+                @$_;
+            screen("a\n", 9999, 100, 2000, 2000, 0, %count)->{truncated}
+                ? 1
+                : 0
+        } ([2000, 0, 1], [2001, 1, 1], [2000, 0, 2], [0, 0, 2])
+    ],
+    [0, 1, 1, 0],
+    'rows tmux counts as dropped and a cleared history are reported'
 );
 T2->is(
     screen("a\nb\n", 2, 100, 2),

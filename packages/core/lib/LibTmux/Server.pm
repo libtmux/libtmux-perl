@@ -777,7 +777,10 @@ sub _screen_op ($self, $program, $lines, $bytes, $left = $ATTEMPTS) {
     # tmux reads the count as an int and, given one it cannot read, captures
     # the visible screen alone.
     my $from   = $lines < 2**31 ? $lines : 2**31 - 1;
-    my @fields = qw(history_size history_limit alternate_on pid);
+    my @fields = (
+        qw(history_size history_added history_collected),
+        @LibTmux::Program::BEGAN, qw(alternate_on pid)
+    );
 
     # The program's rows end where the record starts. It can print rows that
     # look like one, but not with a mark made for this call.
@@ -792,7 +795,8 @@ sub _screen_op ($self, $program, $lines, $bytes, $left = $ATTEMPTS) {
             if ($reply->{text} =~ /\A(.*^|)\Q$mark\E\t([^\n]*\n)/ms) {
                 my ($screen, $record) = ($1, $2);
                 my $row = _whole($record, @fields);
-                return LibTmux::Program::_screen($screen, $row, $lines, $bytes)
+                return LibTmux::Program::_screen($screen, $row, $lines, $bytes,
+                    $program->{began})
                     if $row;
             }
             return $self->_screen_op($program, $lines, $bytes, $left - 1)
@@ -957,6 +961,7 @@ sub _became ($holder, $row) {
     return LibTmux::Program->_new(
         %$holder,
         process => $process,
+        began   => {$row->%{@LibTmux::Program::BEGAN}},
         own     => "#{==:#{$RECEIPT},$id #{pane_start_command} .}"
     );
 }
@@ -1025,7 +1030,7 @@ sub _start_program_op ($self, %args) {
                     "set-option -p -F -t '$pane' $RECEIPT '$STARTED'"
                 ]
                 ) x 2;
-            my @fields = ($RECEIPT, 'pid');
+            my @fields = ($RECEIPT, @LibTmux::Program::BEGAN, 'pid');
             push @run, ['display-message', '-p', '-t', $pane, _format(@fields)];
             return $self->_reply_op(
                 $self->_held_op($holder, sub { $stop->(); @run }))->then(
@@ -2453,17 +2458,27 @@ octets were left out, and when the program left the terminal on its alternate
 screen, which covers the last rows printed before it. What a program showed
 there is gone once it leaves that screen, and nothing tells so.
 
-Rows that scrolled past the C<history-limit> of the pane are gone. tmux then
-drops a tenth of the history at a time and does not count it
-(L<grid.c|https://github.com/tmux/tmux/blob/3.7/grid.c#L384-L445>), so
-C<truncated> is also true for a history filled to more than nine tenths, where
-rows can have been dropped, and for a pane that keeps none.
+Rows that scrolled past the C<history-limit> of the pane are gone, and so are
+rows that somebody, or the program, cleared from the history. C<truncated> is
+true when that can have happened, and always for a pane that keeps no history.
 
-C<truncated> does not show every loss. When the pane gets lower, as when a
-client with a smaller terminal attaches, tmux first deletes the rows below the
-cursor (L<screen.c|https://github.com/tmux/tmux/blob/3.7/screen.c#L409-L434>).
-Clearing the history deletes its rows, and a pane resized to wrap fewer rows
-can hide that a full history dropped some. tmux counts none of these.
+From 3.8 tmux counts the rows it drops, and how often the history was cleared
+or wrapped to another width
+(L<tmux.1|https://github.com/tmux/tmux/blob/3.8/tmux.1#L7357-L7362>). It counts
+the last two as one, so once rows have scrolled, a pane whose width changes, as
+when a client with another terminal attaches, reads as truncated too.
+
+tmux 3.7 counts nothing and drops a tenth of a full history at a time
+(L<grid.c|https://github.com/tmux/tmux/blob/3.7/grid.c#L384-L445>). There
+C<truncated> is true when the history can have been filled to more than nine
+tenths at the size and limit the pane started with. It stays false for a
+history that somebody cleared, and for one that dropped rows only while the
+pane was narrower, or its limit lower, than at the start.
+
+No release tells every loss. When the pane gets lower, as when a client with a
+smaller terminal attaches, tmux first deletes the rows below the cursor, and it
+counts neither those nor the ones it then moves to the history
+(L<screen.c|https://github.com/tmux/tmux/blob/3.7/screen.c#L409-L434>).
 
 What a hook of yours on C<capture-pane> prints is in C<output>.
 

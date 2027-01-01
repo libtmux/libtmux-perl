@@ -71,25 +71,45 @@ sub _reaped ($recorded) {
     return $process->{started} ne $recorded->{started};
 }
 
-# Whether tmux can have dropped rows. A scroll that finds the history full
-# drops a tenth of it, and at least one row, and then adds one; nothing counts
-# what is gone. So a history shorter than that has lost none, and a pane that
-# keeps none can have lost any.
-# https://github.com/tmux/tmux/blob/3.7/grid.c#L384-L445
-sub _dropped ($row) {
-    my $full = $row->{history_limit} || return true;
-    return $row->{history_size} > $full - (int($full / 10) || 1);
+# What a start records of its pane, to tell later whether rows are gone.
+our @BEGAN = qw(history_limit history_generation pane_width pane_height);
+
+# Whether tmux can have deleted rows of the history. A pane that keeps none can
+# have lost any, and somebody can have raised the limit since. From 3.8 tmux
+# counts the rows that scrolled in and the ones a full history dropped, and how
+# often the history was cleared or wrapped to another width.
+# https://github.com/tmux/tmux/blob/3.8/grid.c#L449-L526
+# https://github.com/tmux/tmux/blob/3.8/grid.c#L1609
+sub _dropped ($row, $began) {
+    my ($full) =
+        sort { $a <=> $b } map { $_->{history_limit} } $row, $began;
+    return true if !$full;
+    return $row->{history_collected} > 0
+        || $row->{history_added} > 0
+        && $row->{history_generation} ne $began->{history_generation}
+        if length $row->{history_collected};
+
+    # 3.7 counts nothing. A scroll that finds the history full drops a tenth of
+    # it, and at least one row, and then adds one, so a history filled to more
+    # than the rest can have lost rows. A taller pane takes rows back from it,
+    # and a wider one joins as many as fit: this is the most it can have held
+    # at the size the pane had first.
+    # https://github.com/tmux/tmux/blob/3.7/grid.c#L384-L445
+    my ($wide, $high) = $began->@{qw(pane_width pane_height)};
+    my $joined = int(($row->{pane_width} + $wide - 1) / $wide);
+    my $held   = ($row->{history_size} + $row->{pane_height}) * $joined - $high;
+    return $held > $full - (int($full / 10) || 1);
 }
 
 # Keep the last rows and bytes of a capture that reaches as many rows above the
 # screen as it may keep, starting at a row or at least a character. Nothing
 # shows the rows that the alternate screen covers.
-sub _screen ($bytes, $row, $lines, $max_bytes) {
+sub _screen ($bytes, $row, $lines, $max_bytes, $began) {
     $bytes =~ s/\n+\z/\n/;
     $bytes = '' if $bytes eq "\n";
     my @rows      = split /^/, $bytes;
     my $above     = $row->{history_size} > $lines;
-    my $truncated = $above || $row->{alternate_on} || _dropped($row);
+    my $truncated = $above || $row->{alternate_on} || _dropped($row, $began);
 
     # Joined rows are fewer, and the first can be the end of a longer one.
     shift @rows if $above && @rows > 1 && @rows <= $lines;
@@ -128,7 +148,8 @@ LibTmux::Program - One terminal program in a pane the library created
 L<LibTmux::Server/start_program> returns this handle, on tmux 3.7 or newer. It
 names the pane that holds the program, and the window, session and daemon
 generation the pane belongs to. It also keeps the ID and start time of the
-process tmux started, and how tmux tells whether the pane still holds it.
+process tmux started, how tmux tells whether the pane still holds it, and the
+size the pane had.
 The handle is plain captured data: reading it performs no I/O, it never
 changes, and dropping it leaves the pane in place. Pass it back to
 L<LibTmux::Server/wait_program>, L<LibTmux::Server/capture_program>,
