@@ -79,11 +79,12 @@ LibTmuxFixture->run(
         T2->is(
             $run->get,
             {
-                exit_code   => 7,
-                signal      => undef,
-                signal_name => undef,
-                output      => "last words\n",
-                truncated   => false
+                exit_code     => 7,
+                signal        => undef,
+                signal_name   => undef,
+                output        => "last words\n",
+                truncated     => false,
+                cleanup_error => undef
             },
             'an async run yields the exit code and the final output'
         );

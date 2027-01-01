@@ -61,6 +61,40 @@ sub slow_removals ($sync, $root, $loop) {
     $sync->cmd('set-hook', '-gu', 'after-kill-pane');
 }
 
+# tmux does not answer the command that removes the pane of a run.
+sub failed_removal ($sync, $root, $loop) {
+    my $async = LibTmux::Async::Server->new(
+        loop        => $loop,
+        socket_path => "$root/s",
+        config_file => '/dev/null',
+        executable  => LibTmuxFixture->test_tmux,
+        timeout     => 5
+    );
+    my $execute = \&LibTmux::Async::Transport::execute;
+    no warnings 'redefine';
+    local *LibTmux::Async::Transport::execute = sub ($self, %request) {
+        return $loop->new_future->fail(
+            LibTmux::X::Timeout->new(
+                message    => 'no answer in time',
+                dispatched => true
+            )
+        ) if grep { $_ eq 'kill-pane' } $request{argv}->@*;
+        return $self->$execute(%request);
+    };
+    my $run = $loop->await(
+        $async->run_program(command => ['/bin/sh', '-c', 'exit 7']));
+    my ($told) =
+        $run->is_done
+        ? [$run->get->{exit_code}, ref $run->get->{cleanup_error}]
+        : $run->failure;
+    T2->is(
+        $told,
+        [7, 'LibTmux::X::Timeout'],
+        'a run whose pane stays returns its exit and says why'
+    );
+    $loop->await($async->close);
+}
+
 # As the test of this name in the core: the client of a job ends before the job
 # does, here for a deadline, a cancelled Future and a closed facade.
 LibTmuxFixture->run(
@@ -123,6 +157,7 @@ LibTmuxFixture->run(
             );
         }
         slow_removals($sync, $root, $loop);
+        failed_removal($sync, $root, $loop);
     },
     timeout => 5
 );

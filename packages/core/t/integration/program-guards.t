@@ -411,6 +411,36 @@ sub gone_pane ($server) {
     );
 }
 
+# tmux does not answer the command that removes the pane of a run.
+sub failed_removal ($server) {
+    my $before = holders($server);
+    my @run    = (command => ['/bin/sh', '-c', 'exit 7']);
+    my $ran    = answered(
+        sub ($argv, $send) {
+            LibTmux::X::Timeout->throw(
+                message    => 'no answer in time',
+                dispatched => true
+            ) if sends($argv, 'kill-pane');
+            return $send->();
+        },
+        sub {
+            outcome(
+                sub {
+                    my $ended = $server->run_program(@run);
+                    [$ended->{exit_code}, ref $ended->{cleanup_error}];
+                }
+            );
+        }
+    );
+    my ($left) = grep { index($before, $_) < 0 } split /^/, holders($server);
+    T2->is(
+        [$ran,                       ($left // '') =~ /exit 7/],
+        [[7, 'LibTmux::X::Timeout'], 1],
+        'a run whose pane stays returns its exit and says why'
+    );
+    outcome(sub { $server->cmd('kill-pane', '-t', (split ' ', $left)[0]) });
+}
+
 # A program that ignores HUP and has closed its terminal. From 3.8 tmux
 # reports no process ID for its pane.
 sub deaf_program ($server, $file, $version) {
@@ -783,6 +813,7 @@ LibTmuxFixture->run(
         return T2->pass("no program runs on tmux $version")
             unless $server->at_least($version, '3.7');
         gone_pane($server);
+        failed_removal($server);
         cut_answers($server, $keep);
         recorded_process($server, $root, $version);
         respawned($server, $root, $version);

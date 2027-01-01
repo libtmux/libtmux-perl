@@ -327,20 +327,29 @@ sub run_program ($self, %args) {
                         program   => $program,
                         -admitted => true,
                         %screen
-                        )
-                        ->then(
-                        sub ($screen) { Future->done({%$exit, %$screen}) });
+                    )->then(
+                        sub ($screen) {
+                            Future->done(
+                                {%$exit, %$screen, cleanup_error => undef});
+                        }
+                    );
                 }
             )->followed_by(
                 sub ($work) {
                     return $work unless $program;
 
-                    # The first failure is the one reported.
+                    # A removal that fails takes nothing from what the run
+                    # already knows.
                     $self->_remove($program)->followed_by(
                         sub ($closed) {
-                            $work->is_failed || $closed->is_done
-                                ? $work
-                                : $closed;
+                            return $work
+                                if $work->is_failed || $closed->is_done;
+                            return Future->done(
+                                {
+                                    $work->get->%*,
+                                    cleanup_error => scalar $closed->failure
+                                }
+                            );
                         }
                     );
                 }

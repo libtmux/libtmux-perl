@@ -1987,15 +1987,15 @@ sub run_program ($self, %args) {
                 my $exit = $self->wait_program(program => $program, %wait);
                 my $screen =
                     $self->capture_program(program => $program, %screen);
-                return {%$exit, %$screen};
+                return {%$exit, %$screen, cleanup_error => undef};
             };
             try { $result = $let->($finish) }
             catch ($error) { $failure = $error }
 
-            # Remove the pane on every path; the first failure is the one
-            # reported.
+            # Remove the pane on every path. A removal that fails takes nothing
+            # from what the run already knows.
             try { $self->_remove($program) }
-            catch ($error) { $failure //= $error }
+            catch ($error) { $result->{cleanup_error} = $error }
             die $failure if defined $failure;
             return $result;
         }
@@ -2763,10 +2763,13 @@ C<run_program(command =E<gt> arrayref, timeout =E<gt> seconds?, lines =E<gt> cou
 Start a program as L</start_program> does, wait as L</wait_program> does, read
 its output as L</capture_program> does, and always remove its pane as
 L</close_program> does. Return one hash reference with C<exit_code>,
-C<signal>, C<signal_name>, C<output> and C<truncated>.
+C<signal>, C<signal_name>, C<output>, C<truncated> and C<cleanup_error>. The
+last is C<undef>, or the exception of a removal that failed: the other values
+hold all the same, and the pane can still be there.
 
 A failure, including L<LibTmux::X/Timeout> when C<timeout> passes, is rethrown
-after the pane is removed. That ends a program that outlives its timeout only
+after the pane is removed, or after that failed too, which is not reported then.
+Removing the pane ends a program that outlives its timeout only
 as L</close_program> describes: one that ignores C<HUP> keeps running.
 
 An exception from a signal handler of yours ends the wait and is rethrown in

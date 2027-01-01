@@ -81,11 +81,12 @@ LibTmuxFixture->run(
         T2->is(
             $seven,
             {
-                exit_code   => 7,
-                signal      => undef,
-                signal_name => undef,
-                output      => "last words\n",
-                truncated   => false
+                exit_code     => 7,
+                signal        => undef,
+                signal_name   => undef,
+                output        => "last words\n",
+                truncated     => false,
+                cleanup_error => undef
             },
             'exit code 7 and the final output are reported'
         );
