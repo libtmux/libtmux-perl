@@ -387,6 +387,38 @@ stays local: window requires local relation, byte, null, or unavailable-field se
 pushdown off: local evaluation; pushdown disabled
 ```
 
+## Run owned programs
+
+On tmux 3.7 or newer, `run_program` and `start_program` execute a literal
+argument array in a pane this library owns, collect its exact exit status or
+signal and rendered output, and remove only that pane. On older daemons they
+throw `LibTmux::X::Unsupported`. Run [examples/program.pl](examples/program.pl)
+from this directory after installation:
+
+```console
+$ perl examples/program.pl
+```
+
+<!-- example: packages/core/examples/program.pl#run -->
+```perl
+my $result = $server->run_program(
+    command => [
+        $^X, '-e',
+        'print "$ARGV[0]|$ENV{DEMO_TOKEN}\n"; ' . $drawn . ' exit 7',
+        'literal $arg;',
+    ],
+    environment => {DEMO_TOKEN => 'ok'},
+    timeout     => 10,
+);
+say 'run exit: ',   $result->{exit_code};
+say 'run output: ', $result->{output} =~ s/\n\z//r;
+say 'truncated: ',  $result->{truncated} ? 'true' : 'false';
+
+```
+
+See `perldoc LibTmux::Server` for the defaults, limits, VT/Unicode rendering
+contract, and error types.
+
 ## Navigate links and handle failures
 
 ### [`LibTmux::WindowLink`][window-link]: one window, several sessions

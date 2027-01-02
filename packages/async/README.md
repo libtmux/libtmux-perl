@@ -170,6 +170,35 @@ It prints the active pane count, your tmux version, `first` and `second`, and
 
 More: [async guide](https://libtmux.org/perl/guides/async/).
 
+## Run owned programs
+
+On tmux 3.7 or newer, `run_program` and `start_program` run owned terminal
+programs as Futures on your `IO::Async::Loop::Ppoll`. Run
+[examples/program.pl](examples/program.pl) from this directory after
+installation:
+
+```console
+$ perl examples/program.pl
+```
+
+<!-- example: packages/async/examples/program.pl#run -->
+```perl
+my $run = $server->run_program(
+    command => [
+        $^X, '-e',
+        'print "$ARGV[0]|$ENV{DEMO_TOKEN}\n"; ' . $drawn . ' exit 7',
+        'literal $arg;',
+    ],
+    environment => {DEMO_TOKEN => 'ok'},
+    timeout     => 10,
+);
+$loop->await($run);
+my $result = $run->get;
+say 'async exit: ',   $result->{exit_code};
+say 'async output: ', $result->{output} =~ s/\n\z//r;
+
+```
+
 ## Cancel and clean up
 
 ### [`Server->close`][server-close]: cancel work and finish cleanup
