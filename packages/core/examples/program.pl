@@ -13,18 +13,17 @@ my $server  = LibTmux::Server->new(
     config_file => '/dev/null',
 );
 
-# Wait for tmux's cursor-position reply so output is drawn before exit.
-my $drawn = join ' ',
-    'use POSIX (); STDOUT->flush;',
-    'my $t = POSIX::Termios->new; $t->getattr(0);',
-    '$t->setlflag($t->getlflag & ~(POSIX::ECHO | POSIX::ICANON));',
-    '$t->setcc(POSIX::VMIN, 1); $t->setcc(POSIX::VTIME, 0);',
-    '$t->setattr(0, POSIX::TCSANOW); syswrite STDOUT, "\e[6n";',
-    'my $b = ""; 1 while sysread(STDIN, $b, 1) && $b ne "R";';
-
 my ($program, $sleeper, $failure);
 try {
     # example: begin run
+    # Wait for tmux's cursor-position reply (\e[6n) so output draws before exit.
+    my $drawn = join ' ',
+        'use POSIX (); STDOUT->flush;',
+        'my $t = POSIX::Termios->new; $t->getattr(0);',
+        '$t->setlflag($t->getlflag & ~(POSIX::ECHO | POSIX::ICANON));',
+        '$t->setcc(POSIX::VMIN, 1); $t->setcc(POSIX::VTIME, 0);',
+        '$t->setattr(0, POSIX::TCSANOW); syswrite STDOUT, "\e[6n";',
+        'my $b = ""; 1 while sysread(STDIN, $b, 1) && $b ne "R";';
     my $result = $server->run_program(
         command => [
             $^X, '-e',
