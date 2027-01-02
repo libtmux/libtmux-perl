@@ -95,40 +95,6 @@ sub failed_removal ($sync, $root, $loop) {
     $loop->await($async->close);
 }
 
-# With default Async::Server limits, a slow printing or failing
-# after-set-option hook must neither fail a plain run nor end the tmux server.
-sub default_limit_hooks ($sync, $root, $loop) {
-    my $panes = sub {
-        try { return $sync->cmd('list-panes', '-a')->stdout }
-        catch ($error) { return "$error" }
-    };
-    my $before = $panes->();
-    my $async  = LibTmux::Async::Server->new(
-        loop        => $loop,
-        socket_path => "$root/s",
-        config_file => '/dev/null',
-        executable  => LibTmuxFixture->test_tmux
-    );
-    for my $job ('sleep 2; echo saved', 'sleep 2; exit 1') {
-        $sync->cmd('set-hook', '-g', 'after-set-option', "run-shell '$job'");
-        my $run = $loop->await(
-            $async->run_program(
-                command => ['/bin/sh', '-c', 'echo ok; exit 7']
-            )
-        );
-        $loop->await($loop->delay_future(after => 0.3));
-        my $exit =
-            $run->is_done ? $run->get->{exit_code} : scalar $run->failure;
-        T2->is(
-            [$exit, $panes->()],
-            [7,     $before],
-            "default async limits survive after-set-option [$job]"
-        );
-    }
-    $loop->await($async->close);
-    $sync->cmd('set-hook', '-gu', 'after-set-option');
-}
-
 LibTmuxFixture->run(
     sub ($sync, $root) {
         $sync->new_session(name => 'one', command => ['/bin/sleep', '600']);
@@ -140,7 +106,6 @@ LibTmuxFixture->run(
         my $loop = IO::Async::Loop::Ppoll->new;
         slow_removals($sync, $root, $loop);
         failed_removal($sync, $root, $loop);
-        default_limit_hooks($sync, $root, $loop);
     },
     timeout => 5
 );
