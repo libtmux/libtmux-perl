@@ -253,7 +253,8 @@ T2->is($blocked[1], $blocked[0],
     try {
         LibTmux::Transport->run(
             argv => [
-                $^X, '-e',
+                $^X,
+                '-e',
                 '$| = 1; print "x" x 4096; select undef, undef, undef, 0.25; '
                     . 'open my $f, ">", shift; close $f',
                 $done
