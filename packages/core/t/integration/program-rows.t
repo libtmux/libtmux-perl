@@ -156,6 +156,44 @@ sub rows_like_a_record ($server) {
     );
 }
 
+# What capture-pane -p -J renders for VT sequences, Unicode, whitespace and
+# byte truncation.
+sub vt_and_unicode ($server) {
+    my @cases = (
+        ['sgr',      'printf "\033[31mred\033[0m\n"',  "red\n"],
+        ['osc',      'printf "\033]0;TITLE\007ok\n"',  "ok\n"],
+        ['dcs',      'printf "\033P0;test\033\\ok\n"', "ok\n"],
+        ['cr',       'printf "old\rnew\n"',            "new\n"],
+        ['bad_utf8', 'printf "a\377b\n"',              "a\xef\xbf\xbdb\n"],
+        [
+            'cjk',
+            'printf "\346\227\245\346\234\254\n"',
+            "\xe6\x97\xa5\xe6\x9c\xac\n"
+        ],
+        ['combining', 'printf "e\314\201\n"', "e\xcc\x81\n"],
+        ['tab',       'printf "a\tb\n"',      "a\tb\n"],
+        ['trailing',  'printf "hi   \n"',     "hi   \n"],
+        ['wrap',      'printf "%0100d\n" 1', ('0' x 99) . "1\n"],
+    );
+    for my $case (@cases) {
+        my ($name, $script, $want) = @$case;
+        my $run = ran($server, "$script; \"\$@\"", width => 80, height => 24);
+        T2->is($run->{output}, $want, "capture renders $name as documented");
+    }
+    my $cut = ran(
+        $server,
+        'printf "x\346\227\245\n"; "$@"',
+        width     => 80,
+        height    => 24,
+        max_bytes => 3
+    );
+    T2->is(
+        [$cut->@{qw(output truncated)}],
+        ["\n", true],
+        'max_bytes drops leading UTF-8 continuation bytes when cutting mid-line'
+    );
+}
+
 # Which rows of a program a run returns, and whether it says that some are gone.
 LibTmuxFixture->run(
     sub ($server, $root) {
@@ -172,6 +210,7 @@ LibTmuxFixture->run(
         missing_rows($server);
         shrunk_history($server);
         rows_like_a_record($server);
+        vt_and_unicode($server);
     },
     timeout => 5
 );

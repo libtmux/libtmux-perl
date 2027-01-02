@@ -266,29 +266,57 @@ sub user_hooks ($server, $keep) {
 }
 
 # tmux creates no pane, and a hook of the user's prints the row the library asked
-# for, of a pane of the user's.
+# for, of a pane of the user's or of another running program, with either exit
+# code 1 or 0 (via ; run-shell 'true').
 sub refused_create ($server) {
+    my $other  = $server->start_program(command => ['/bin/sleep', '120']);
     my $before = holders($server);
-    for my $hook (false, true) {
-        $server->cmd('set-hook', '-g', 'command-error',
-            q(display-message -p -t keep: '#{E:hook_flag_F}'))
-            if $hook;
-        my $told = outcome(
-            sub {
-                $server->start_program(
-                    command => ['/bin/sleep', '120'],
-                    width   => 100_000
-                );
-            }
-        );
-        $server->cmd('set-hook', '-gu', 'command-error') if $hook;
-        T2->is(
-            [$told,                                  holders($server)],
-            ['LibTmux::X::Command: width too large', $before],
-            'a start that tmux refuses says why'
-                . ($hook ? ', also when a hook prints a row' : '')
-        );
+    for my $target ('keep:', $other->pane_id) {
+        for my $tail ('', q( ; run-shell 'true')) {
+            my $label = $target eq 'keep:' ? "user pane" : "another program";
+            my $exit  = $tail              ? 'exit 0'    : 'exit 1';
+            $server->cmd('set-hook', '-g', 'command-error',
+                "display-message -p -t $target '#{E:hook_flag_F}'$tail");
+            my $told = outcome(
+                sub {
+                    $server->start_program(
+                        command => ['/bin/sleep', '120'],
+                        width   => 100_000
+                    );
+                }
+            );
+            $server->cmd('set-hook', '-gu', 'command-error');
+            my $want =
+                $tail
+                ? qr/\ALibTmux::X::Codec: tmux did not say which pane it created/
+                : qr/\ALibTmux::X::Command: width too large\z/;
+            T2->like($told, $want,
+                "refused start ($label, $exit) fails without adopting a pane");
+            T2->ok(index($told, $other->pane_id) < 0,
+                "refused start ($label, $exit) error omits foreign pane ID");
+            T2->is(holders($server), $before,
+                "refused start ($label, $exit) leaves every pane untouched");
+            T2->is(
+                $server->poll_program(program => $other),
+                undef,
+                "refused start ($label, $exit) leaves the other program running"
+            );
+        }
     }
+    my $plain = outcome(
+        sub {
+            $server->start_program(
+                command => ['/bin/sleep', '120'],
+                width   => 100_000
+            );
+        }
+    );
+    T2->is(
+        [$plain,                                 holders($server)],
+        ['LibTmux::X::Command: width too large', $before],
+        'a start that tmux refuses says why'
+    );
+    $server->close_program(program => $other);
 }
 
 # An older daemon answers from the call that creates the pane on.
