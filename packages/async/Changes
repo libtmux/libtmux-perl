@@ -9,6 +9,8 @@ Unreleased
     - Cancelling a close_program Future, or closing the facade, does not stop a tmux command that is removing the pane by then.
     - An exception from a callback on a start_program Future reaches the loop, and the program runs on.
     - Operations read the daemon's identity again when tmux cuts the answer off, and take the answer when a hook in the same call fails or prints, as in LibTmux.
+    - Library default timeout and max_output values never stop a running tmux client, as in LibTmux.
+    - Add runnable example packages/async/examples/program.pl.
 
 0.003  2026-11-13
     - Link CPAN installation, native POD and the shared async API reference.

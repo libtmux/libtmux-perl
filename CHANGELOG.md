@@ -35,6 +35,19 @@ upgrading.
   [`LibTmux-Async`](packages/async/Changes): every method reads the daemon's
   identity again when tmux cuts the answer off, and takes the answer when a hook
   in the same call fails or prints.
+- [`LibTmux`](packages/core/Changes) and
+  [`LibTmux-Async`](packages/async/Changes): library default `timeout` and
+  `max_output` values never stop a running tmux client (chained and program
+  record commands wait up to 60 s under the default timeout, and excess output
+  under the default `max_output` is discarded while draining), preventing slow
+  printing or failing `run-shell` hooks from crashing tmux 3.5–3.7c.
+- [`LibTmux`](packages/core/Changes) and
+  [`LibTmux-Async`](packages/async/Changes): add runnable examples
+  `packages/core/examples/program.pl` and `packages/async/examples/program.pl`,
+  wired into `scripts/run-examples.pl` and package READMEs.
+- [`LibTmux`](packages/core/Changes): document the exact VT and Unicode
+  rendering contract of `capture_program` (`capture-pane -p -J`) with tag-pinned
+  tmux references and a defaults/limits/errors summary in `LibTmux::Server` POD.
 - [`capabilities.json`](capabilities.json) records the tmux release each
   optional feature needs. It is generated from the registry the library
   refuses with. `program-argv` names `new_session`, `new_window` and

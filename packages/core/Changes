@@ -21,6 +21,8 @@ Unreleased
     - Every method that reads the daemon's socket, process ID, start time and version reads them again, up to ten times, when tmux cuts the answer off, and takes the answer when a hook in the same call fails or prints. Each such case was an error before.
     - truncated is true as well when rows of the pane's history can be gone. From 3.8 tmux counts the rows a full history dropped and the times it was cleared or wrapped to another width; on 3.7, which counts nothing, truncated is true from nine tenths of history-limit, at the size and limit the pane started with, and does not show a cleared history.
     - capture_program and run_program can miss the end of the output of a program that exits right after writing, and at times nearly all of it: 9 to 33 times in 1,000 runs of a program that printed 5,000 lines, on tmux 3.7, 3.7c and 3.8. No tmux release that runs a program rules it out, and before 3.7 it happens often. The exit code and signal are exact.
+    - Library default timeout and max_output values never stop a running tmux client: chained and record commands wait up to 60 s under the default timeout and excess output under the default max_output is discarded while draining, so slow printing or failing run-shell hooks do not crash tmux 3.5–3.7c.
+    - Add runnable example packages/core/examples/program.pl and document the exact VT/Unicode rendering contract of capture_program plus a defaults, limits, and errors summary in LibTmux::Server POD.
 
 0.003  2026-11-13
     - Link CPAN installation, native POD and the shared API reference.
