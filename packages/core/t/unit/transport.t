@@ -244,6 +244,33 @@ T2->is($blocked[1], $blocked[0],
     }
 }
 
+# With _drain, exceeding max_output discards the rest without stopping the
+# command and still throws OutputLimit with bounded output.
+{
+    my $root = tempdir(CLEANUP => 1);
+    my $done = "$root/done";
+    my $error;
+    try {
+        LibTmux::Transport->run(
+            argv => [
+                $^X, '-e',
+                '$| = 1; print "x" x 4096; select undef, undef, undef, 0.25; '
+                    . 'open my $f, ">", shift; close $f',
+                $done
+            ],
+            max_output => 1024,
+            timeout    => 5,
+            _drain     => true
+        );
+    }
+    catch ($caught) { $error = $caught }
+    T2->is(
+        [ref($error),               length($error->result->stdout), !!-e $done],
+        ['LibTmux::X::OutputLimit', 1024,                           true],
+        '_drain keeps the command running past max_output and bounds output'
+    );
+}
+
 my $corrupt = LibTmux::Transport->start(argv => [$^X, '-e', 'print "bytes"']);
 my $wire_handle = $corrupt->take_result_handle;
 my $wire        = do { local $/; <$wire_handle> };

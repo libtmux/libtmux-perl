@@ -32,6 +32,8 @@ sub new ($class, %args) {
             || !length($args{$key})
             || $args{$key} =~ /\0/;
     }
+    my $default_timeout    = !exists $args{timeout};
+    my $default_max_output = !exists $args{max_output};
     %args = LibTmux::Transport->_configuration(%args);
     $args{env} = {%{$args{env}}};
     if (!exists($args{socket_name}) && !exists($args{socket_path})) {
@@ -70,6 +72,8 @@ sub new ($class, %args) {
     $args{executable} //= 'tmux';
     $args{timeout}    //= 5;
     $args{max_output} //= 8 * 1024 * 1024;
+    $args{_default_timeout}    = $default_timeout;
+    $args{_default_max_output} = $default_max_output;
     return bless \%args, $class;
 }
 
@@ -105,10 +109,33 @@ sub _literal_args ($argv) {
     return map { my $value = "$_"; $value =~ s/;\z/\\;/; $value } @$argv;
 }
 
+# Library defaults must not kill a tmux client: on 3.5 to 3.7c a printing or
+# failing run-shell hook ends the server when its client is gone. Chained and
+# program record commands also wait up to 60 s under the default timeout so
+# multi-command chains survive slow hooks.
+sub _leave_opts ($self, %options) {
+    my $keep  = delete $options{_keep_timeout};
+    my $leave = $options{_leave} || $self->{_default_timeout};
+    my $drain = $options{_drain} || $self->{_default_max_output};
+    return (
+        %options,
+        ($leave ? (_leave => true) : ()),
+        ($drain ? (_drain => true) : ()),
+        (
+            !$keep && $self->{_default_timeout} && !exists $options{timeout}
+            ? (timeout => 60)
+            : ()
+        ),
+    );
+}
+
 sub _raw_op ($self, $argv, %options) {
 
     # Preserve framing bytes even when the caller's locale is not UTF-8.
-    $self->_process_op([$self->_prefix, '-u', _literal_args($argv)], %options);
+    $self->_process_op(
+        [$self->_prefix, '-u', _literal_args($argv)],
+        $self->_leave_opts(%options, _keep_timeout => true)
+    );
 }
 
 sub _checked ($self, $operation) {
@@ -154,7 +181,7 @@ sub _chain_op ($self, @commands) {
     $self->_checked(
         $self->_process_op(
             [$self->_prefix, '-u', @argv],
-            $removes ? (_leave => true) : ()
+            $self->_leave_opts($removes ? (_leave => true) : ())
         )
     );
 }
@@ -246,7 +273,8 @@ sub _format (@fields) {
 sub _record_op ($self, $target, $fields, $left = $ATTEMPTS) {
     return $self->_reply_op(
         $self->_cmd_op(
-            ['display-message', '-p', '-t', $target, _format(@$fields)]
+            ['display-message', '-p', '-t', $target, _format(@$fields)],
+            $self->_leave_opts
         )
     )->then(
         sub ($reply) {
@@ -264,11 +292,12 @@ sub _record_op ($self, $target, $fields, $left = $ATTEMPTS) {
 sub _identity_op ($self, $left = $ATTEMPTS) {
     my @fields = qw(socket_path pid start_time version);
     my $format = LibTmux::Codec->format(@fields);
-    return $self->_cmd_op(['display-message', '-p', $format])->then(
+    return $self->_cmd_op(['display-message', '-p', $format],
+        $self->_leave_opts)->then(
         sub ($result) {
             return {text => $result->stdout};
         }
-    )->catch(\&_failed)->then(
+        )->catch(\&_failed)->then(
         sub ($reply) {
             my $row = _first_whole($reply->{text}, @fields);
             return $self->_identity_op($left - 1)
@@ -289,7 +318,7 @@ sub _identity_op ($self, $left = $ATTEMPTS) {
             $identity{generation} = "$identity{pid}/$identity{start_time}";
             return \%identity;
         }
-    );
+        );
 }
 
 sub _list_op ($self, $kind, $version) {
@@ -879,7 +908,8 @@ sub _marked ($text, $mark) {
 sub _marked_op ($self, $mark, $left = $ATTEMPTS) {
     return $self->_reply_op(
         $self->_cmd_op(
-            ['list-panes', '-a', '-F', LibTmux::Codec->format(@PLACED)]
+            ['list-panes', '-a', '-F', LibTmux::Codec->format(@PLACED)],
+            $self->_leave_opts
         )
     )->then(
         sub ($reply) {
@@ -2576,15 +2606,20 @@ call. It can print, fail or take its time: the start goes by what tmux answers
 and still returns the program. A pane such a hook adds is not the program's
 and stays after L</close_program>, with its window and session.
 
-On tmux 3.7 to 3.7c this library can end the tmux server, with every session.
-It stops a tmux command it sent when the command timeout of L</new> passes, when
-a Future is cancelled and when this process ends. When a C<run-shell> job of a
-hook of yours still runs for that command, and then prints something or fails,
-tmux reports that to a command that is gone, and crashes
+On tmux 3.7 to 3.7c an explicit C<timeout> or C<max_output> passed to L</new>,
+a cancelled Future or the end of this process can end the tmux server, with
+every session. When a C<run-shell> job of a hook of yours still runs for that
+command, and then prints something or fails, tmux reports that to a command
+that is gone, and crashes
 (L<cmd-run-shell.c|https://github.com/tmux/tmux/blob/3.7c/cmd-run-shell.c#L78-L105>).
-Only the command that removes a program's pane is never stopped, as
-L</close_program> describes. For the others, give C<timeout> in L</new> more
-time than such a job takes, or keep the job silent and let it exit with 0.
+This applies to every command a program method sends, not only to one hook.
+The library's own defaults never stop a tmux client: without an explicit
+C<timeout> in L</new>, chained and record commands wait up to 60 seconds and
+then leave the client to finish; without an explicit C<max_output>, excess
+output is discarded without closing the pipe. The command that removes a
+program's pane is never stopped even under explicit limits, as
+L</close_program> describes. Under an explicit limit, give C<timeout> in L</new>
+more time than such a job takes, or keep the job silent and let it exit with 0.
 
 A failure after the pane exists removes it and rethrows. The placeholder bears
 a mark of its own, so the pane is found even when tmux cuts its answer off, as
@@ -2678,14 +2713,53 @@ versionadded: 0.004
 C<capture_program(program =E<gt> Program, lines =E<gt> count?, max_bytes =E<gt> count?)>.
 
 Read the end of what the L<LibTmux::Program> printed and return a hash
-reference with C<output> and C<truncated>. C<output> holds raw terminal octets:
-at most the last C<lines> rows, default 2000, and at most the last
-C<max_bytes> octets, default 1 MiB, starting at a row when one fits. Wrapped
-rows are joined, so a history of long lines gives fewer than C<lines>, and
-blank rows after the last text are dropped. C<truncated> is true when rows or
-octets were left out, and when the program left the terminal on its alternate
-screen, which covers the last rows printed before it. What a program showed
-there is gone once it leaves that screen, and nothing tells so.
+reference with C<output> and C<truncated>. C<output> holds UTF-8 octets of the
+rendered terminal screen from C<capture-pane -p -J>, not raw PTY bytes: at most
+the last C<lines> rows, default 2000 (requests above C<2**31 - 1> are clamped to
+C<INT_MAX>, because tmux ignores C<-S> below C<INT_MIN>,
+L<cmd-capture-pane.c|https://github.com/tmux/tmux/blob/3.3a/cmd-capture-pane.c#L136-L139>,
+L<3.7c|https://github.com/tmux/tmux/blob/3.7c/cmd-capture-pane.c#L196-L200>),
+and at most the last C<max_bytes> octets, default 1 MiB, starting at a row when
+one fits. Blank rows after the last text are dropped. C<truncated> is true when
+rows or octets were left out, and when the program left the terminal on its
+alternate screen, which covers the last rows printed before it. What a program
+showed there is gone once it leaves that screen, and nothing tells so.
+
+What C<capture-pane -p -J> keeps and drops:
+
+=over 4
+
+=item SGR, OSC, and DCS sequences: dropped (C<-e> is not passed, so
+C<GRID_STRING_WITH_SEQUENCES> is off,
+L<cmd-capture-pane.c|https://github.com/tmux/tmux/blob/3.7c/cmd-capture-pane.c#L232-L240>).
+
+=item Invalid UTF-8 bytes (such as C<0xff>): replaced with U+FFFD
+(C<\xef\xbf\xbd>) by tmux
+(L<input.c|https://github.com/tmux/tmux/blob/3.7c/input.c#L783-L793>,
+L<3.8|https://github.com/tmux/tmux/blob/3.8/input.c#L783-L793>).
+
+=item Wide CJK characters and combining marks: preserved as UTF-8 bytes;
+padding cells for wide glyphs are skipped
+(L<grid.c|https://github.com/tmux/tmux/blob/3.7c/grid.c#L1118-L1119>).
+
+=item Bare carriage return (C<\r>): overwrites the current row in the screen
+grid before capture.
+
+=item Tabs: preserved as C<\t>
+(L<grid.c|https://github.com/tmux/tmux/blob/3.7c/grid.c#L1129-L1135>).
+
+=item Trailing spaces: preserved, because C<-J> omits
+C<GRID_STRING_TRIM_SPACES>
+(L<cmd-capture-pane.c|https://github.com/tmux/tmux/blob/3.7c/cmd-capture-pane.c#L232-L240>).
+
+=item Wrapped rows: joined into one logical line, so a history of long lines
+gives fewer than C<lines>.
+
+=item Byte cuts (C<max_bytes>): when a cut lands inside a line, leading UTF-8
+continuation bytes (C<0x80>-C<0xbf>) are dropped so the slice does not start
+mid-codepoint.
+
+=back
 
 tmux first sends all rows that C<lines> asks for, and C<max_bytes> cuts them
 here. When they exceed C<max_output> of L</new>, 8 MiB by default, the method
@@ -2728,7 +2802,7 @@ it by then.
 
 The end of a program's output can be missing when the program exits right
 after writing, and no tmux release that runs a program rules it out. In two
-counts of 1,000 runs on each of tmux 3.7, 3.7c and 3.8, on a busy host, a
+counts of 1,000 runs on each of tmux 3.7, 3.7c and 3.8, on a busy Linux host, a
 program that printed 5,000 lines and exited lost the end 9 to 33 times, and in
 some of those runs nearly all of its output. Where every line matters, have
 the program write to a file.
@@ -2837,6 +2911,28 @@ calls C<exit>, ends this process and leaves the pane.
 C<output> can lack the end of the output of a program that exits right after
 writing, and at times nearly all of it, as L</capture_program> explains.
 C<exit_code>, C<signal> and C<signal_name> are exact.
+
+Defaults, limits, and errors across the program methods:
+
+=over 4
+
+=item C<lines>: default 2000, positive integer, clamped to C<2**31 - 1> in C<-S>.
+
+=item C<max_bytes>: default 1 MiB (1048576), positive integer.
+
+=item C<timeout> (wait/run): default none (no deadline), positive decimal seconds up to 86400.
+
+=item Poll interval: starts at 10 ms (5 ms async), doubles to 200 ms.
+
+=item Initial pane size: tmux's default (80x24 unless configured) when C<width>/C<height> are omitted.
+
+=item C<environment>: POSIX identifier names only, NUL-free scalars; values appear in C<ps>, pane metadata, and C<tmux show-messages>.
+
+=item Platform: Linux x86-64 only (uses C</proc> for PID start times and PID namespace checks); Windows/ConPTY and other OSes are unqualified.
+
+=item Errors: C<Unsupported> (below tmux 3.7), C<InvalidArgument> (bad options/names/signals), C<NoSuchTarget> (pane gone), C<NoServer> (daemon gone), C<StaleReference> (restarted daemon or respawned/emptied pane), C<Timeout>, C<OutputLimit>, C<Transport> (foreign PID namespace or signal error).
+
+=back
 
     my $result = $server->run_program(command => ['sh', '-c', 'exit 7']);
     say $result->{exit_code};

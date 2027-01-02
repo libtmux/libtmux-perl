@@ -62,6 +62,32 @@ sub slow_removals ($server, $root, $users) {
     $server->cmd('set-hook', '-gu', 'after-kill-pane');
 }
 
+# With default Server limits, a slow printing or failing after-set-option hook
+# must neither fail a plain run nor end the tmux server on 3.7 to 3.7c.
+sub default_limit_hooks ($server, $root, $users) {
+    my $default = LibTmux::Server->new(
+        socket_path => "$root/s",
+        config_file => '/dev/null',
+        executable  => LibTmuxFixture->test_tmux
+    );
+    for my $job ('sleep 2; echo saved', 'sleep 2; exit 1') {
+        $server->cmd('set-hook', '-g', 'after-set-option', "run-shell '$job'");
+        my $ran;
+        try {
+            $ran = $default->run_program(
+                command => ['/bin/sh', '-c', 'echo ok; exit 7']);
+        }
+        catch ($error) { $ran = {exit_code => "$error"} }
+        select undef, undef, undef, 0.3;
+        T2->is(
+            [$ran->{exit_code}, $users->()],
+            [7,                 ['one', 'two']],
+            "default limits survive after-set-option [$job]"
+        );
+    }
+    $server->cmd('set-hook', '-gu', 'after-set-option');
+}
+
 # terminate_program has the tmux server run a job. Up to 3.7c tmux ends, with
 # every session, when it prints what a job wrote, or that it failed, to a client
 # that is gone.
@@ -148,6 +174,7 @@ LibTmuxFixture->run(
         );
         $server->close_program(program => $program);
         slow_removals($server, $root, $users);
+        default_limit_hooks($server, $root, $users);
     },
     timeout => 5
 );

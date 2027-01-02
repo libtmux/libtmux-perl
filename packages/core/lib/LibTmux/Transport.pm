@@ -237,12 +237,18 @@ sub _supervise ($args, $alive_r, $result_w) {
                 $reason //= 'Transport' unless $group_complete;
             }
         }
-        $reason //= 'Timeout' if $now >= $deadline;
+        $reason = 'Timeout'
+            if $now >= $deadline
+            && (!$reason || ($reason eq 'OutputLimit' && $args->{_drain}));
+        my $drain = $reason && $reason eq 'OutputLimit' && $args->{_drain};
 
         # Some commands must not be stopped once they run. This process ends
         # without them then, and nobody reads what they still print.
-        if ($reason && $released && $args->{_leave}) { $left = true; last }
-        if ($reason && !defined $grace) {
+        if ($reason && !$drain && $released && $args->{_leave}) {
+            $left = true;
+            last;
+        }
+        if ($reason && !$drain && !defined $grace) {
             $terminate->('TERM');
             $grace            = $now + 0.05;
             $cleanup_deadline = $now + 0.55;
@@ -253,7 +259,10 @@ sub _supervise ($args, $alive_r, $result_w) {
             $terminate->('KILL');
             $killed = 1;
         }
-        last if $done && $group_complete && ($reason || !keys(%stream));
+        last
+            if $done
+            && $group_complete
+            && (($reason && !$drain) || !keys(%stream));
         if (defined($cleanup_deadline) && $now >= $cleanup_deadline) {
             $reason = 'Transport';
             last;
@@ -272,8 +281,11 @@ sub _supervise ($args, $alive_r, $result_w) {
                 if !defined($n)
                 && ($! == EAGAIN || $! == EWOULDBLOCK || $! == EINTR);
             if ($fd == fileno($alive_r)) {
-                $reason //= 'Cancelled' unless $n;
-                $reads->remove($fh)     unless $n;
+                $reason = 'Cancelled'
+                    if !$n
+                    && (!$reason
+                    || ($reason eq 'OutputLimit' && $args->{_drain}));
+                $reads->remove($fh) unless $n;
                 next;
             }
             if (
@@ -284,7 +296,9 @@ sub _supervise ($args, $alive_r, $result_w) {
                 || ($args->{_cancel_r} && $fd == fileno($args->{_cancel_r}))
                 )
             {
-                $reason //= 'Cancelled';
+                $reason = 'Cancelled'
+                    if !$reason
+                    || ($reason eq 'OutputLimit' && $args->{_drain});
                 $reads->remove($fh);
                 next;
             }
@@ -296,8 +310,10 @@ sub _supervise ($args, $alive_r, $result_w) {
                 else {
                     for (my $offset = 0 ; $offset < $n ; $offset += 128) {
                         my $signal = unpack('L<', substr($chunk, $offset, 4));
-                        $reason //= 'Cancelled'
-                            if $signal == SIGINT || $signal == SIGTERM;
+                        $reason = 'Cancelled'
+                            if ($signal == SIGINT || $signal == SIGTERM)
+                            && (!$reason
+                            || ($reason eq 'OutputLimit' && $args->{_drain}));
                     }
                 }
                 next;
@@ -314,6 +330,7 @@ sub _supervise ($args, $alive_r, $result_w) {
                     $args->{max_output} -
                     length($data{stdout}) -
                     length($data{stderr});
+                $remaining = 0 if $remaining < 0;
                 $data{$which} .= substr($chunk, 0, $remaining);
                 $reason //= 'OutputLimit' if length($chunk) > $remaining;
             }
@@ -415,7 +432,8 @@ Cancellation handles are borrowed and remain open. Cancellation after release
 can have effects and never implies rollback. Parent death triggers cleanup.
 The tmux command with which L<LibTmux::Server/close_program> removes a pane is
 the exception: once it runs, a timeout, a cancellation or parent death ends only
-the wait for it, and it finishes on its own.
+the wait for it, and it finishes on its own. Library default timeouts and output
+limits in L<LibTmux::Server> likewise never stop a running tmux client.
 
 Owned supervisor and command branches close unrelated inherited descriptors
 through Linux C</proc/self/fd>, preserving the caller's handles. Native
