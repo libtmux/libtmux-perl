@@ -3,7 +3,7 @@ use FindBin;
 use lib "$FindBin::Bin/../packages/core/lib";
 use LibTmux::Schema;
 use lib "$FindBin::Bin/../local/lib/perl5", "$FindBin::Bin/lib";
-use LibTmuxDev qw(tidy_text);
+use LibTmuxDev qw(tidy_text capability_manifest);
 use File::Spec;
 use Text::Wrap qw(wrap);
 my $check = @ARGV && $ARGV[0] eq '--check';
@@ -228,7 +228,8 @@ for my $kind (sort keys $catalog->{entities}->%*) {
         . "\n=head1 OWNERSHIP\n\nReaders use the retained graph and never refresh it. Acquire a new snapshot for\nnew state. Inherited L<to_record|LibTmux::Entity/to_record> exports a detached scalar record.\n\n=cut\n";
 }
 for my $file (keys %outputs) { $outputs{$file} = tidy_text($outputs{$file}) }
-$outputs{'docs/fields.md'} = join("\n", @table) . "\n";
+$outputs{'docs/fields.md'}    = join("\n", @table) . "\n";
+$outputs{'capabilities.json'} = capability_manifest($catalog);
 my $changed = 0;
 for my $path (sort keys %outputs) {
     my $actual = '';

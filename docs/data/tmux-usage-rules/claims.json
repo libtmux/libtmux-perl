@@ -206,7 +206,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -420,7 +420,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -634,7 +634,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -704,7 +704,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -774,7 +774,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -844,7 +844,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -914,7 +914,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -984,7 +984,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -1054,7 +1054,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -1124,7 +1124,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -1194,7 +1194,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -1264,7 +1264,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -1334,7 +1334,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -1404,7 +1404,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -1474,7 +1474,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -1544,7 +1544,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -1614,7 +1614,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -1684,7 +1684,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -1754,7 +1754,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -1858,7 +1858,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -2404,7 +2404,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -2576,7 +2576,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -2748,7 +2748,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -2928,7 +2928,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -3142,7 +3142,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -3356,7 +3356,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -3570,7 +3570,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -3640,7 +3640,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -3710,7 +3710,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -3780,7 +3780,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -3850,7 +3850,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -3920,7 +3920,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -3990,7 +3990,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -4060,7 +4060,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -4130,7 +4130,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -4200,7 +4200,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -4270,7 +4270,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -4340,7 +4340,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -4410,7 +4410,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -4480,7 +4480,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -4550,7 +4550,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -4620,7 +4620,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -4690,7 +4690,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -4794,7 +4794,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -5340,7 +5340,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -5512,7 +5512,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -5684,7 +5684,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],
@@ -5864,7 +5864,7 @@
       {
         "at": "packages/core/lib/LibTmux/Server.pm",
         "has": [
-          "return $self->_cmd_op(['display-message', '-p', $format])->then("
+          "return $self->_cmd_op(['display-message', '-p', $format],"
         ]
       }
     ],

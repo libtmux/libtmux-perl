@@ -4,7 +4,7 @@ use LibTmux::Transport ();
 use LibTmux::X;
 use Scalar::Util qw(refaddr weaken);
 use Errno        qw(EINTR ECHILD);
-use POSIX        qw(_exit);
+use POSIX        qw(_exit :signal_h);
 use JSON::PP     ();
 use MIME::Base64 qw(decode_base64 encode_base64);
 my %active;
@@ -58,7 +58,9 @@ sub start ($class, %input) {
                     {type => $type, message => "$error", dispatched => false}
             };
         }
-        my $wire   = JSON::PP->new->utf8->encode($record);
+
+        # The newline shows that the record is whole. None comes before it.
+        my $wire   = JSON::PP->new->utf8->encode($record) . "\n";
         my $offset = 0;
         while ($offset < length($wire)) {
             my $n =
@@ -71,17 +73,20 @@ sub start ($class, %input) {
         _exit(0);
     };
     my $pid;
+    my $unblock = $args{shielded} ? _shield(\%args) : sub { };
     if ($args{spawner}) {
         try { $pid = $args{spawner}->($child) }
-        catch ($error) { close $alive_w; die $error }
+        catch ($error) { $unblock->(); close $alive_w; die $error }
+        $unblock->();
     }
     else {
         $pid = fork();
+        $child->() if defined $pid && !$pid;
+        $unblock->();
         LibTmux::X::Spawn->throw(
             message    => "fork supervisor: $!",
             dispatched => false
         ) unless defined $pid;
-        $child->() unless $pid;
     }
     LibTmux::X::Spawn->throw(
         message    => 'spawn adapter returned an invalid PID',
@@ -94,6 +99,23 @@ sub start ($class, %input) {
     $active{refaddr($job)} = $job;
     weaken($active{refaddr($job)});
     return $job;
+}
+
+# A terminal sends these to the whole process group. They stay blocked in the
+# supervisor from before the fork; it gives the command the mask without them.
+# The caller gets back those alone: an event loop can block SIGCHLD during the
+# fork, and would miss its children without that.
+sub _shield ($args) {
+    my @interrupts = (SIGHUP, SIGINT, SIGQUIT, SIGTERM);
+    my $old        = POSIX::SigSet->new;
+    POSIX::sigprocmask(SIG_BLOCK, POSIX::SigSet->new(@interrupts), $old)
+        // die "block interrupts: $!";
+    my @blocked = grep { !$old->ismember($_) } @interrupts;
+    $args->{_shielded} = \@blocked;
+    return sub {
+        local $!;
+        POSIX::sigprocmask(SIG_UNBLOCK, POSIX::SigSet->new(@blocked));
+    };
 }
 sub pid              ($self) { $self->{pid} }
 sub cleanup_complete ($self) { !!$self->{cleanup_complete} }
@@ -136,10 +158,14 @@ sub finish ($self) {
         close $fh if $fh && defined fileno($fh);
     }
     delete $active{refaddr $self};
-    my $record;
     try {
-        $record = JSON::PP->new->utf8->max_size($self->{max_wire})
-            ->decode(delete $self->{wire});
+        my $wire = delete $self->{wire};
+        LibTmux::X::Transport->throw(
+            message    => 'supervisor exited without a valid result',
+            dispatched => true
+        ) unless $wire =~ /\n\z/;
+        my $record =
+            JSON::PP->new->utf8->max_size($self->{max_wire})->decode($wire);
         LibTmux::X::Transport->throw(
             message    => 'invalid supervisor result',
             dispatched => true
@@ -185,14 +211,10 @@ sub finish ($self) {
         }
     }
     catch ($error) {
-        $self->{error} =
-            Scalar::Util::blessed($error) && $error->isa('LibTmux::X')
-            ? $error
-            : LibTmux::X::Transport->new(
-            message    => 'supervisor exited without a valid result',
-            dispatched => true
-            );
-        die $self->{error};
+
+        # It can be the exception of a signal handler of the caller's.
+        $self->{error} = $error;
+        die $error;
     }
     return $self->{result};
 }
@@ -254,7 +276,9 @@ Return the supervisor PID. It differs from the program PID.
 
 =head2 cleanup_complete
 
-True only after a valid supervisor result proves owned program cleanup.
+True only after a valid supervisor result proves owned program cleanup, or that
+the command was left to finish on its own, as L<LibTmux::Transport/RESULTS>
+describes.
 
 =head2 take_result_handle
 

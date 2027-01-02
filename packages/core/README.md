@@ -45,7 +45,8 @@ $ cpm install \
 It needs:
 
 - **Perl 5.44 or newer.**
-- **tmux 3.3a or newer.**
+- **tmux 3.3a or newer.** `run_program` and the other program methods need
+  tmux 3.7 or newer.
 - **Linux on x86-64, including WSL.**
 
 The `0.x` API can change between releases; read `Changes` before upgrading.
@@ -385,6 +386,46 @@ tmux filter: #{&&:#{==:#{pane_active},1},#{e|>=:#{pane_width},1}}
 stays local: window requires local relation, byte, null, or unavailable-field semantics
 pushdown off: local evaluation; pushdown disabled
 ```
+
+## Run owned programs
+
+On tmux 3.7 or newer, `run_program` and `start_program` execute a literal
+argument array in a pane this library owns, collect its exact exit status or
+signal and rendered output, and remove only that pane. On older daemons they
+throw `LibTmux::X::Unsupported`. Run [examples/program.pl](examples/program.pl)
+from this directory after installation:
+
+```console
+$ perl examples/program.pl
+```
+
+<!-- example: packages/core/examples/program.pl#run -->
+```perl
+# Wait for tmux's cursor-position reply (\e[6n) so output draws before exit.
+my $drawn = join ' ',
+    'use POSIX (); STDOUT->flush;',
+    'my $t = POSIX::Termios->new; $t->getattr(0);',
+    '$t->setlflag($t->getlflag & ~(POSIX::ECHO | POSIX::ICANON));',
+    '$t->setcc(POSIX::VMIN, 1); $t->setcc(POSIX::VTIME, 0);',
+    '$t->setattr(0, POSIX::TCSANOW); syswrite STDOUT, "\e[6n";',
+    'my $b = ""; 1 while sysread(STDIN, $b, 1) && $b ne "R";';
+my $result = $server->run_program(
+    command => [
+        $^X, '-e',
+        'print "$ARGV[0]|$ENV{DEMO_TOKEN}\n"; ' . $drawn . ' exit 7',
+        'literal $arg;',
+    ],
+    environment => {DEMO_TOKEN => 'ok'},
+    timeout     => 10,
+);
+say 'run exit: ',   $result->{exit_code};
+say 'run output: ', $result->{output} =~ s/\n\z//r;
+say 'truncated: ',  $result->{truncated} ? 'true' : 'false';
+
+```
+
+See `perldoc LibTmux::Server` for the defaults, limits, VT/Unicode rendering
+contract, and error types.
 
 ## Navigate links and handle failures
 

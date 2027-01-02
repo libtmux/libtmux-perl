@@ -170,4 +170,21 @@ T2->is(prefix_for(), ['tmux'],
         'server env hash overrides process environment for selector precedence'
     );
 }
+{
+    my $undef = LibTmux::Server->new(timeout => undef, max_output => undef);
+    my $req;
+    $undef->_raw_op(['list-sessions'])->run(
+        sub ($request, $done, $fail) {
+            $req = $request;
+            return sub { }
+        },
+        sub { },
+        sub ($e) { die $e }
+    );
+    T2->is(
+        [$req->{timeout}, $req->{max_output}, $req->{_leave}, $req->{_drain}],
+        [5,               8 * 1024 * 1024,    true,           true],
+        'undef timeout and max_output keep library default _leave and _drain'
+    );
+}
 T2->done_testing;

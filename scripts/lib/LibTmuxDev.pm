@@ -4,7 +4,9 @@ use Exporter 'import';
 use File::Find              ();
 use Perl::Tidy              ();
 use Pod::Simple::SimpleTree ();
-our @EXPORT_OK = qw(perl_files tidy_text directory_problems);
+use JSON::PP                ();
+our @EXPORT_OK =
+    qw(perl_files tidy_text directory_problems capability_manifest);
 
 sub perl_files () {
     my @files = ('cpanfile');
@@ -103,6 +105,27 @@ sub _row_references ($node) {
         push @names, @$names;
     }
     return @names ? \@names : undef;
+}
+
+# The manifest libtmux.org reads, from the registry the refusals read. Every
+# value comes from the catalog; only the envelope and the key order are here.
+sub capability_manifest ($catalog) {
+    my @order = qw(schema port floor minimum capabilities workarounds id name
+        summary since except handling error apis commands command flags);
+    my %rank;
+    @rank{@order} = 0 .. $#order;
+    my $registry = $catalog->{capabilities};
+    return JSON::PP->new->utf8->indent->indent_length(2)
+        ->space_after->sort_by(
+        sub { $rank{$JSON::PP::a} <=> $rank{$JSON::PP::b} })->encode(
+        {
+            schema       => 'libtmux-capabilities/1',
+            port         => 'perl',
+            floor        => {minimum => $catalog->{minimum_tmux}},
+            capabilities => [map { $registry->{$_} } sort keys %$registry],
+            workarounds  => []
+        }
+        );
 }
 
 # Problems with the "What is on here" directory in a class's POD: the

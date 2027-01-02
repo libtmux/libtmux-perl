@@ -2,6 +2,15 @@ Revision history for LibTmux-Async
 
 Unreleased
     - Inherit default server selection (LIBTMUX_SOCKET_PATH, LIBTMUX_SOCKET, and TMUX) in LibTmux::Async::Server->new through LibTmux::Server->new.
+    - Add start_program, run_program, poll_program, wait_program, capture_program, terminate_program and close_program to LibTmux::Async::Server. The waits poll on loop timers, so other Futures keep running. The methods need tmux 3.7 or newer; on an older daemon each Future fails with LibTmux::X::Unsupported.
+    - Cancelling a start_program or run_program Future while the program is starting removes the pane the start created, and a program tmux had not been told to run yet is never run. close waits for the removal of a pane a cancelled start or run created before it stops the transport.
+    - A start_program or run_program takes one place in the queue. A full queue refuses it with LibTmux::Async::X::QueueFull before anything is created, and delays its later commands, the removal of its pane included, but does not refuse them.
+    - A Ctrl-C that reaches the whole process group does not cancel the commands that create or remove a program's pane.
+    - Cancelling a close_program Future, or closing the facade, does not stop a tmux command that is removing the pane by then.
+    - An exception from a callback on a start_program Future reaches the loop, and the program runs on.
+    - Operations read the daemon's identity again when tmux cuts the answer off, and take the answer when a hook in the same call fails or prints, as in LibTmux.
+    - Library default timeout and max_output values never stop a running tmux client, as in LibTmux.
+    - Add runnable example packages/async/examples/program.pl.
 
 0.003  2026-11-13
     - Link CPAN installation, native POD and the shared async API reference.

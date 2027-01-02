@@ -174,6 +174,60 @@ LibTmuxFixture->run(
         $server->kill_session(session => $other);
         T2->is($server->snapshot->sessions->count,
             1, 'session teardown preserves the other session');
+
+        # No shell reads the command array of a creation method: each
+        # argument, and a one-element array, reaches the program as given.
+        my @literal = ('a b', '$HOME', '', 'end;');
+        my $record  = 'for a in "$@"; do printf "[%s]\n" "$a"; done >"$0.tmp";'
+            . ' mv "$0.tmp" "$0"; exec sleep 120';
+        my $stage = $server->new_window(
+            session => $session,
+            command => ['/bin/sleep', '120']
+        );
+        my %create = (
+            new_session => sub ($name, $command) {
+                $server->new_session(name => $name, command => $command);
+            },
+            new_window => sub ($name, $command) {
+                $server->new_window(session => $session, command => $command);
+            },
+            split_pane => sub ($name, $command) {
+                $server->split_pane(
+                    pane    => $stage->panes->one,
+                    command => $command
+                );
+            }
+        );
+        my $written = sub ($file) {
+            for (1 .. 200) {
+                last if -s $file;
+                select undef, undef, undef, 0.02;
+            }
+            open my $in, '<', $file or return "no $file";
+            local $/;
+            return scalar readline $in;
+        };
+        for my $method (sort keys %create) {
+            $create{$method}->(
+                "$method-argv",
+                ['/bin/sh', '-c', $record, "$root/$method", @literal]
+            );
+            T2->is(
+                $written->("$root/$method"),
+                join('', map { "[$_]\n" } @literal),
+                "$method passes space, \$, empty and trailing ; unchanged"
+            );
+            my $single = "$root/$method one arg;";
+            open my $script, '>', $single or die "Write $single: $!";
+            print {$script}
+                "#!/bin/sh\necho \"alone \$#\" >\"\$0.out\"\nexec sleep 120\n";
+            close $script;
+            chmod 0700, $single or die "chmod $single: $!";
+            $create{$method}->("$method-single", [$single]);
+            T2->is($written->("$single.out"),
+                "alone 0\n",
+                "$method runs a one-element array and no shell splits it");
+        }
     }
 );
 T2->done_testing;

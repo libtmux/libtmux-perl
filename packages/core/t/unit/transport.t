@@ -3,6 +3,7 @@ use Test2::V1;
 use Scalar::Util qw(blessed);
 use POSIX        qw(WNOHANG SIGCHLD SIGINT SIGTERM SIG_BLOCK SIG_SETMASK);
 use JSON::PP     ();
+use File::Temp   qw(tempdir);
 
 my $loaded = eval { require LibTmux::Transport; 1 };
 T2->ok($loaded, 'bounded literal process transport is loadable');
@@ -140,6 +141,137 @@ $result = LibTmux::Transport->run(
 T2->is($result->stdout, 'done',
     'early stdin closure does not signal the caller');
 
+# A tmux daemon and its programs would keep what the command has blocked.
+my @blocked = map {
+    LibTmux::Transport->run(
+        argv     => ['/bin/grep', 'SigBlk', '/proc/self/status'],
+        shielded => $_
+    )->stdout
+} false, true;
+T2->like($blocked[0], qr/\ASigBlk:\s+[0-9a-f]+\n\z/, 'a command has a mask');
+T2->is($blocked[1], $blocked[0],
+    'and a shielded one has no other signals blocked');
+
+# An interrupt reaches the supervisor as soon as it runs.
+{
+    require LibTmux::Platform::Linux;
+    my $first = \&LibTmux::Platform::Linux::_subreaper;
+    no warnings 'redefine';
+    local *LibTmux::Platform::Linux::_subreaper = sub {
+        kill INT => $$;
+        return $first->();
+    };
+    my $output;
+    try {
+        $output = LibTmux::Transport->run(
+            argv     => ['/bin/echo', 'done'],
+            shielded => true
+        )->stdout;
+    }
+    catch ($error) { $output = "$error" }
+    T2->is($output, "done\n",
+        'an interrupt does not cancel a shielded command');
+}
+
+# A terminal interrupts the process group just before the command leaves it.
+{
+    my $leave = \&LibTmux::Transport::setpgid;
+    no warnings 'redefine';
+    local *LibTmux::Transport::setpgid = sub ($pid, $group) {
+        kill INT => $$ unless $pid;
+        return $leave->($pid, $group);
+    };
+    my $early = LibTmux::Transport->run(
+        argv     => ['/bin/echo', 'done'],
+        shielded => true
+    );
+    T2->is(
+        [$early->stdout, $early->signal],
+        ["done\n",       0],
+        'a shielded command drops an interrupt from before it left the group'
+    );
+}
+
+# A command that must not be stopped runs on when its time is up, when it is
+# cancelled and when its supervisor is told to end. Only the wait for it ends.
+# Like tmux it ignores PIPE, which its output then meets.
+{
+    my $root = tempdir(CLEANUP => 1);
+    my %end  = (
+        'a limit'       => sub ($job) { },
+        'a cancel'      => sub ($job) { $job->cancel },
+        'an interrupt'  => sub ($job) { kill TERM => $job->pid },
+        'a lost caller' => sub ($job) { close delete $job->{alive_w} }
+    );
+    for my $kind (sort keys %end) {
+        my ($starts, $ends) = map { "$root/$kind $_" } qw(starts ends);
+        my $job = LibTmux::Transport->start(
+            argv => [
+                '/bin/sh',
+                '-c',
+                'trap "" PIPE; : > "$1"; echo early; sleep 2; echo late; '
+                    . ': > "$2"',
+                'sh',
+                $starts,
+                $ends
+            ],
+            timeout => $kind eq 'a limit' ? 1 : 60,
+            _leave  => true
+        );
+        for (1 .. 500) {
+            last if -e $starts;
+            select undef, undef, undef, 0.01;
+        }
+        $end{$kind}->($job);
+        my $error;
+        try { $job->wait }
+        catch ($caught) { $error = ref $caught }
+        my $early = !-e $ends;
+        for (1 .. 500) {
+            last if -e $ends;
+            select undef, undef, undef, 0.01;
+        }
+        T2->is(
+            [$error, $early, $job->cleanup_complete, !!-e $ends],
+            [
+                'LibTmux::X::' . ($kind eq 'a limit' ? 'Timeout' : 'Cancelled'),
+                true,
+                true,
+                true
+            ],
+            "$kind ends the wait and leaves the command to finish"
+        );
+    }
+}
+
+# With _drain, exceeding max_output discards the rest without stopping the
+# command and still throws OutputLimit with bounded output.
+{
+    my $root = tempdir(CLEANUP => 1);
+    my $done = "$root/done";
+    my $error;
+    try {
+        LibTmux::Transport->run(
+            argv => [
+                $^X,
+                '-e',
+                '$| = 1; print "x" x 4096; select undef, undef, undef, 0.25; '
+                    . 'open my $f, ">", shift; close $f',
+                $done
+            ],
+            max_output => 1024,
+            timeout    => 5,
+            _drain     => true
+        );
+    }
+    catch ($caught) { $error = $caught }
+    T2->is(
+        [ref($error),               length($error->result->stdout), !!-e $done],
+        ['LibTmux::X::OutputLimit', 1024,                           true],
+        '_drain keeps the command running past max_output and bounds output'
+    );
+}
+
 my $corrupt = LibTmux::Transport->start(argv => [$^X, '-e', 'print "bytes"']);
 my $wire_handle = $corrupt->take_result_handle;
 my $wire        = do { local $/; <$wire_handle> };
@@ -147,7 +279,18 @@ close $wire_handle;
 waitpid($corrupt->pid, 0);
 my $record = JSON::PP->new->utf8->decode($wire);
 $record->{stdout} = '***';
-$corrupt->consume(JSON::PP->new->utf8->encode($record));
+$corrupt->consume(JSON::PP->new->utf8->encode($record) . "\n");
 throws(sub { $corrupt->finish }, 'Transport');
+
+# A supervisor that is killed while it writes leaves a part of its record.
+{
+    my $cut = LibTmux::Transport->start(argv => [$^X, '-e', 'print "bytes"']);
+    my $fh  = $cut->take_result_handle;
+    my $all = do { local $/; <$fh> };
+    close $fh;
+    waitpid($cut->pid, 0);
+    $cut->consume(substr($all, 0, length($all) - 20));
+    throws(sub { $cut->finish }, 'Transport');
+}
 
 T2->done_testing;

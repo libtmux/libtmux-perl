@@ -28,7 +28,9 @@ $ perl packages/core/examples/quickstart.pl
 | [Retained graph](../packages/core/examples/graph.pl) | Keep an old capture across a rename. | `captured name: logs` and `live name: build`. |
 | [Core workflow](../packages/core/examples/workflow.pl) | Arrange windows, filter, compare quantifiers, and verify native queries. | `core workflow: ok`. |
 | [Filter records](../packages/core/examples/filters.pl) | Match hash records, round-trip JSON, and inspect validation errors without tmux. | `%1` matches; the invalid numeric operand reports its criterion path. |
+| [Owned programs](../packages/core/examples/program.pl) | Run literal argv with environment, wait, capture output, signal, handle `NoSuchTarget`, and refuse below tmux 3.7. | `run exit: 7`, `run output: literal $arg;\|ok`, `stopped signal: TERM` (or `LibTmux::X::Unsupported` below 3.7). |
 | [Async operations](../packages/async/examples/concurrent.pl) | Run concurrent Futures and ordered batches, remove the session, and await close. | `first` before `second`; `async operations and cleanup: ok`. |
+| [Async owned programs](../packages/async/examples/program.pl) | Run and step through owned programs as Futures, handle `NoSuchTarget`, and refuse below tmux 3.7. | `async exit: 7`, `async step: 3 step`, `async program: ok` (or `LibTmux::X::Unsupported` below 3.7). |
 | [Workspace loading](../packages/workspace/examples/load.pl) | Plan, load, inspect two windows and three panes, repeat with skip, and clean up. | `workspace plan, load, repeat: ok`. |
 
 Async needs its own distribution and Ppoll dependencies. Workspace needs core

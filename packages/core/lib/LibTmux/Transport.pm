@@ -115,7 +115,9 @@ sub _supervise ($args, $alive_r, $result_w) {
     local $SIG{CHLD} = 'DEFAULT';
     local $SIG{INT}  = 'DEFAULT';
     local $SIG{TERM} = 'DEFAULT';
-    my $notice_r = LibTmux::Platform::Linux::_signal_handle(@signals);
+    $old->delset($_) for ($args->{_shielded} // [])->@*;
+    my $notice_r = LibTmux::Platform::Linux::_signal_handle(
+        $args->{shielded} ? SIGCHLD : @signals);
     fcntl($notice_r, F_SETFD, FD_CLOEXEC) // die "signal close-on-exec: $!";
     _nonblock($_)
         for ($in_w, $out_r, $err_r, $exec_r, $notice_r, $alive_r);
@@ -150,10 +152,19 @@ sub _supervise ($args, $alive_r, $result_w) {
         close $args->{_cancel_r} if $args->{_cancel_r};
         my $fail =
             sub ($message) { syswrite($exec_w, 'E' . $message); _exit(127) };
-        POSIX::sigprocmask(SIG_SETMASK, $old)
-            // $fail->("restore program signal mask: $!");
         my $group = setpgid(0, 0);
         $fail->("setpgid: $!") unless defined($group) && $group == 0;
+
+        # A shielded command has left the group a terminal interrupts. What
+        # reached it before that is pending, and ignoring a signal drops it.
+        for my $name ($args->{shielded} ? qw(HUP INT QUIT TERM) : ()) {
+            my $was = $SIG{$name} // '';
+            $SIG{$name} = 'IGNORE';
+            $SIG{$name} = 'DEFAULT' unless $was eq 'IGNORE';
+        }
+        $old->delset(SIGCHLD) if $args->{_unblock_chld};
+        POSIX::sigprocmask(SIG_SETMASK, $old)
+            // $fail->("restore program signal mask: $!");
         syswrite($exec_w, 'G') == 1 or _exit(127);
         my $n;
         do { $n = sysread($go_r, my $unused, 1) }
@@ -195,10 +206,14 @@ sub _supervise ($args, $alive_r, $result_w) {
     my %data = (stdout => '', stderr => '', exec => '');
     my ($offset,     $done, $group_ready, $released, $killed) = (0, 0, 0, 0, 0);
     my ($raw_status, $grace, $cleanup_deadline);
-    my ($group_complete, $direct_reaped) = (false, false);
+    my ($group_complete, $direct_reaped, $left) = (false, false, false);
     my $deadline = _now() + $args->{timeout};
     my $terminate =
         sub ($signal) { kill $signal, ($group_ready ? -$pid : $pid) };
+    my $set_reason = sub ($new) {
+        $reason = $new
+            if !$reason || ($reason eq 'OutputLimit' && $args->{_drain});
+    };
 
     while (!$done || keys %stream || !$group_complete) {
         my $waited = waitpid($pid, WNOHANG);
@@ -227,8 +242,16 @@ sub _supervise ($args, $alive_r, $result_w) {
                 $reason //= 'Transport' unless $group_complete;
             }
         }
-        $reason //= 'Timeout' if $now >= $deadline;
-        if ($reason && !defined $grace) {
+        $set_reason->('Timeout') if $now >= $deadline;
+        my $drain = $reason && $reason eq 'OutputLimit' && $args->{_drain};
+
+        # Some commands must not be stopped once they run. This process ends
+        # without them then, and nobody reads what they still print.
+        if ($reason && !$drain && $released && $args->{_leave}) {
+            $left = true;
+            last;
+        }
+        if ($reason && !$drain && !defined $grace) {
             $terminate->('TERM');
             $grace            = $now + 0.05;
             $cleanup_deadline = $now + 0.55;
@@ -239,7 +262,10 @@ sub _supervise ($args, $alive_r, $result_w) {
             $terminate->('KILL');
             $killed = 1;
         }
-        last if $done && $group_complete && ($reason || !keys(%stream));
+        last
+            if $done
+            && $group_complete
+            && (($reason && !$drain) || !keys(%stream));
         if (defined($cleanup_deadline) && $now >= $cleanup_deadline) {
             $reason = 'Transport';
             last;
@@ -258,8 +284,8 @@ sub _supervise ($args, $alive_r, $result_w) {
                 if !defined($n)
                 && ($! == EAGAIN || $! == EWOULDBLOCK || $! == EINTR);
             if ($fd == fileno($alive_r)) {
-                $reason //= 'Cancelled' unless $n;
-                $reads->remove($fh)     unless $n;
+                $set_reason->('Cancelled') unless $n;
+                $reads->remove($fh)        unless $n;
                 next;
             }
             if (
@@ -270,7 +296,7 @@ sub _supervise ($args, $alive_r, $result_w) {
                 || ($args->{_cancel_r} && $fd == fileno($args->{_cancel_r}))
                 )
             {
-                $reason //= 'Cancelled';
+                $set_reason->('Cancelled');
                 $reads->remove($fh);
                 next;
             }
@@ -282,7 +308,7 @@ sub _supervise ($args, $alive_r, $result_w) {
                 else {
                     for (my $offset = 0 ; $offset < $n ; $offset += 128) {
                         my $signal = unpack('L<', substr($chunk, $offset, 4));
-                        $reason //= 'Cancelled'
+                        $set_reason->('Cancelled')
                             if $signal == SIGINT || $signal == SIGTERM;
                     }
                 }
@@ -300,6 +326,7 @@ sub _supervise ($args, $alive_r, $result_w) {
                     $args->{max_output} -
                     length($data{stdout}) -
                     length($data{stderr});
+                $remaining = 0 if $remaining < 0;
                 $data{$which} .= substr($chunk, 0, $remaining);
                 $reason //= 'OutputLimit' if length($chunk) > $remaining;
             }
@@ -317,12 +344,6 @@ sub _supervise ($args, $alive_r, $result_w) {
                 }
                 close $go_w if defined fileno($go_w);
             }
-            if (
-                length($data{stdout}) + length($data{stderr}) >
-                $args->{max_output})
-            {
-                $reason //= 'OutputLimit';
-            }
         }
         for my $fh (@$ready_w) {
             my $n =
@@ -339,8 +360,9 @@ sub _supervise ($args, $alive_r, $result_w) {
             }
         }
     }
-    my $record = {
-        cleanup_complete => $direct_reaped && $group_complete ? true : false,
+    my $complete = $left || $direct_reaped && $group_complete;
+    my $record   = {
+        cleanup_complete => $complete ? true : false,
         stdout           => encode_base64($data{stdout}, ''),
         stderr           => encode_base64($data{stderr}, ''),
         raw_status       => $raw_status,
@@ -372,12 +394,14 @@ LibTmux::Transport - Supervised literal process execution
 =head2 run
 
 C<run(argv =E<gt> [...], stdin =E<gt> $octets, timeout =E<gt> $seconds,
-max_output =E<gt> $bytes, cancel_fh =E<gt> $handle)> returns a
-L<LibTmux::CommandResult>.
+max_output =E<gt> $bytes, cancel_fh =E<gt> $handle, shielded =E<gt> $boolean)>
+returns a L<LibTmux::CommandResult>.
 Stdout/stderr are separate octet strings. Nonzero exits are results; spawn,
 timeout, cancellation, output limits, and supervision failures throw
 L<LibTmux::X> exceptions. C<timeout> bounds one command's execution loop,
 excluding supervisor setup, async queue waiting, and separate cleanup time.
+C<shielded> lets the command finish when HUP, INT, QUIT or TERM reaches the
+process group of the caller, as C<Ctrl-C> in a terminal does.
 
 =head2 start
 
@@ -390,11 +414,18 @@ and success. Output remains octets.
 
 The private supervisor owns program signals/groups and reaps the program.
 It receives CHLD, INT and TERM through a Linux signal descriptor, so child
-exit cannot wait for a deferred Perl handler. This mask belongs only to the
-supervisor; the command restores its inherited mask before execution.
+exit cannot wait for a deferred Perl handler; when the command is shielded it
+receives CHLD alone. This mask belongs only to the supervisor; the command
+restores its inherited mask before execution.
 Application SIGCHLD handlers remain intact; SIGCHLD=IGNORE is refused.
 Cancellation handles are borrowed and remain open. Cancellation after release
 can have effects and never implies rollback. Parent death triggers cleanup.
+The tmux command with which L<LibTmux::Server/close_program> removes a pane is
+the exception: once it runs, a timeout, a cancellation or parent death ends only
+the wait for it, and it finishes on its own. Library default timeouts and output
+limits in L<LibTmux::Server> likewise never stop a running tmux client.
+L<LibTmux::Server> also unblocks C<SIGCHLD> before running tmux so a newly
+started daemon can reap pane exits even when the caller blocks C<SIGCHLD>.
 
 Owned supervisor and command branches close unrelated inherited descriptors
 through Linux C</proc/self/fd>, preserving the caller's handles. Native

@@ -34,18 +34,18 @@
       "kill-server"
     ],
     "kind": "no-send",
-    "why": "Async close cancels pending operations and closes its owned transport. It never requests daemon destruction.",
+    "why": "Async close cancels pending operations, waits for the removal of panes that cancelled program runs created, and closes its owned transport. It never requests daemon destruction.",
     "evidence": [
       {
         "at": "packages/async/lib/LibTmux/Async/Server.pm",
         "has": [
-          "$_->cancel for values $self->{operations}->%*;"
+          "$_->cancel for @active;"
         ]
       },
       {
         "at": "packages/async/lib/LibTmux/Async/Server.pm",
         "has": [
-          "return $self->{transport}->close;"
+          "$self->{transport}->close->on_ready("
         ]
       }
     ]
@@ -158,6 +158,59 @@
         "at": "packages/core/lib/LibTmux/Window.pm",
         "has": [
           "sub links       ($self) { $self->_read('links') }"
+        ]
+      }
+    ]
+  },
+  {
+    "port": "perl",
+    "owner": "Server",
+    "names": [
+      "start_program"
+    ],
+    "commands": [
+      "start-server"
+    ],
+    "kind": "other-command",
+    "why": "start_program creates a session or window around a placeholder pane and respawns the program in that pane. It does not send start-server.",
+    "evidence": [
+      {
+        "at": "packages/core/lib/LibTmux/Server.pm",
+        "has": [
+          "push @run, ['respawn-pane', '-k', '-t', $pane, @command];"
+        ]
+      },
+      {
+        "at": "packages/core/lib/LibTmux/Server.pm",
+        "has": [
+          "my $start = $self->operation('start_program', %args);"
+        ],
+        "within": "start_program"
+      }
+    ]
+  },
+  {
+    "port": "perl",
+    "owner": "Server",
+    "names": [
+      "close_program"
+    ],
+    "commands": [
+      "kill-server"
+    ],
+    "kind": "other-command",
+    "why": "close_program removes the one pane the program runs in. It does not send kill-server.",
+    "evidence": [
+      {
+        "at": "packages/core/lib/LibTmux/Server.pm",
+        "has": [
+          "return $self->_held_op($program, $remove)->then(sub { undef })->catch("
+        ]
+      },
+      {
+        "at": "packages/core/lib/LibTmux/Server.pm",
+        "has": [
+          "$self->_run($self->operation('close_program', %args));"
         ]
       }
     ]

@@ -44,7 +44,8 @@ $ cpm install \
 It needs:
 
 - **Perl 5.44 or newer.**
-- **tmux 3.3a or newer.**
+- **tmux 3.3a or newer.** `run_program` and the other program methods need
+  tmux 3.7 or newer.
 - **Linux on x86-64, including WSL.**
 - **Future, IO::Async and IO::Ppoll.** IO::Ppoll needs a C compiler.
 
@@ -168,6 +169,43 @@ It prints the active pane count, your tmux version, `first` and `second`, and
   command.
 
 More: [async guide](https://libtmux.org/perl/guides/async/).
+
+## Run owned programs
+
+On tmux 3.7 or newer, `run_program` and `start_program` run owned terminal
+programs as Futures on your `IO::Async::Loop::Ppoll`. Run
+[examples/program.pl](examples/program.pl) from this directory after
+installation:
+
+```console
+$ perl examples/program.pl
+```
+
+<!-- example: packages/async/examples/program.pl#run -->
+```perl
+# Wait for tmux's cursor-position reply (\e[6n) so output draws before exit.
+my $drawn = join ' ',
+    'use POSIX (); STDOUT->flush;',
+    'my $t = POSIX::Termios->new; $t->getattr(0);',
+    '$t->setlflag($t->getlflag & ~(POSIX::ECHO | POSIX::ICANON));',
+    '$t->setcc(POSIX::VMIN, 1); $t->setcc(POSIX::VTIME, 0);',
+    '$t->setattr(0, POSIX::TCSANOW); syswrite STDOUT, "\e[6n";',
+    'my $b = ""; 1 while sysread(STDIN, $b, 1) && $b ne "R";';
+my $run = $server->run_program(
+    command => [
+        $^X, '-e',
+        'print "$ARGV[0]|$ENV{DEMO_TOKEN}\n"; ' . $drawn . ' exit 7',
+        'literal $arg;',
+    ],
+    environment => {DEMO_TOKEN => 'ok'},
+    timeout     => 10,
+);
+$loop->await($run);
+my $result = $run->get;
+say 'async exit: ',   $result->{exit_code};
+say 'async output: ', $result->{output} =~ s/\n\z//r;
+
+```
 
 ## Cancel and clean up
 

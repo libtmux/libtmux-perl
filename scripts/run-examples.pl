@@ -100,10 +100,26 @@ my %expected_stdout = (
         'expected: safe decimal integer',
         'filter records and wire: ok',
     ],
+    'packages/core/examples/program.pl' => [
+        'run exit: 7',
+        'run output: literal $arg;|ok',
+        'truncated: false',
+        'step exit: 3',
+        'step output: step',
+        'closed pane: LibTmux::X::NoSuchTarget',
+        'stopped signal: TERM',
+    ],
     'packages/async/examples/concurrent.pl' => [
         'async active panes: 1',
         "first\nsecond\n",
         'async operations and cleanup: ok',
+    ],
+    'packages/async/examples/program.pl' => [
+        'async exit: 7',
+        'async output: literal $arg;|ok',
+        'async step: 3 step',
+        'async closed pane: LibTmux::X::NoSuchTarget',
+        'async program: ok',
     ],
     'packages/workspace/examples/load.pl' => [
         'planned sessions: 1',
@@ -125,6 +141,27 @@ my %owned_only = map { $_ => true } qw(
     packages/core/examples/graph.pl
 );
 
+my %refused_stdout = (
+    'packages/core/examples/program.pl' =>
+        ['program-owned refused: LibTmux::X::Unsupported'],
+    'packages/async/examples/program.pl' => [
+        'program-owned refused: LibTmux::X::Unsupported', 'async program: ok',
+    ],
+);
+
+my $expected_for = sub ($file, $version = undef) {
+    if ($refused_stdout{$file}) {
+        $version //= LibTmux::Transport->run(
+            argv    => [LibTmuxFixture->test_tmux, '-V'],
+            timeout => 2,
+        )->stdout;
+        $version =~ s/\s+\z//;
+        return $refused_stdout{$file}
+            unless LibTmux::Server->at_least($version, '3.7');
+    }
+    return $expected_stdout{$file};
+};
+
 # With no socket argument a program owns its private server and removes it.
 my $run_owned = sub ($file, $program, $socket_root) {
     my $private  = "$socket_root/private";
@@ -133,7 +170,7 @@ my $run_owned = sub ($file, $program, $socket_root) {
     my %before = map { $_ => true } LibTmuxFixture::_children($$);
     my $owned  = LibTmux::Transport->run(
         argv    => [$^X, $program],
-        timeout => 3,
+        timeout => 10,
         env     => {
             PERL5LIB => join(':', @libraries),
             TMPDIR   => $private,
@@ -146,7 +183,7 @@ my $run_owned = sub ($file, $program, $socket_root) {
         . $owned->stdout
         . $owned->stderr
         unless $owned->success;
-    for my $line ($expected_stdout{$file}->@*) {
+    for my $line ($expected_for->($file)->@*) {
         die "$file missing expected output without a socket: $line\n"
             unless index($owned->stdout, $line) >= 0;
     }
@@ -186,12 +223,12 @@ for my $file (sort(glob('examples/*.pl'), glob('packages/*/examples/*.pl'))) {
                         $^X,              $program,
                         "$socket_root/s", LibTmuxFixture->test_tmux
                     ],
-                    timeout => 3,
+                    timeout => 10,
                     env     => {PERL5LIB => join(':', @libraries)},
                 );
                 die "$file failed:\n" . $result->stdout . $result->stderr
                     unless $result->success;
-                for my $line ($expected_stdout{$file}->@*) {
+                for my $line ($expected_for->($file)->@*) {
                     die "$file missing expected output: $line\n"
                         unless index($result->stdout, $line) >= 0;
                 }

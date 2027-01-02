@@ -2,8 +2,9 @@ package LibTmux::Server;
 use v5.44;
 use Scalar::Util qw(blessed);
 use File::Spec;
-use Time::HiRes qw(time);
+use Time::HiRes qw(time clock_gettime CLOCK_MONOTONIC);
 use JSON::PP    ();
+use POSIX       ();
 use LibTmux;
 use LibTmux::Operation;
 use LibTmux::Transport;
@@ -11,6 +12,7 @@ use LibTmux::Codec;
 use LibTmux::Schema;
 use LibTmux::Snapshot;
 use LibTmux::Filter;
+use LibTmux::Program;
 use LibTmux::X;
 
 sub new ($class, %args) {
@@ -30,6 +32,8 @@ sub new ($class, %args) {
             || !length($args{$key})
             || $args{$key} =~ /\0/;
     }
+    my $default_timeout    = !defined $args{timeout};
+    my $default_max_output = !defined $args{max_output};
     %args = LibTmux::Transport->_configuration(%args);
     $args{env} = {%{$args{env}}};
     if (!exists($args{socket_name}) && !exists($args{socket_path})) {
@@ -68,8 +72,12 @@ sub new ($class, %args) {
     $args{executable} //= 'tmux';
     $args{timeout}    //= 5;
     $args{max_output} //= 8 * 1024 * 1024;
+    $args{_default_timeout}    = $default_timeout;
+    $args{_default_max_output} = $default_max_output;
     return bless \%args, $class;
 }
+
+sub _now () { clock_gettime(CLOCK_MONOTONIC) }
 
 sub _prefix ($self) {
     my @argv = ($self->{executable});
@@ -81,15 +89,16 @@ sub _prefix ($self) {
 
 sub _process_op ($self, $argv, %options) {
     LibTmux::Operation->request(
-        argv       => $argv,
-        timeout    => $self->{timeout},
-        max_output => $self->{max_output},
-        env        => {%{$self->{env}}},
+        argv          => $argv,
+        timeout       => $self->{timeout},
+        max_output    => $self->{max_output},
+        env           => {%{$self->{env}}},
+        _unblock_chld => true,
         %options
     );
 }
 
-sub _raw_op ($self, $argv, %options) {
+sub _literal_args ($argv) {
     LibTmux::X::InvalidArgument->throw(
         message => 'argv must be a nonempty array')
         unless ref($argv) eq 'ARRAY' && @$argv;
@@ -98,10 +107,36 @@ sub _raw_op ($self, $argv, %options) {
             message => 'arguments must be defined NUL-free scalars')
             if !defined($_) || ref($_) || /\0/;
     }
-    my @literal = map { my $value = "$_"; $value =~ s/;\z/\\;/; $value } @$argv;
+    return map { my $value = "$_"; $value =~ s/;\z/\\;/; $value } @$argv;
+}
+
+# Library defaults must not kill a tmux client: on 3.5 to 3.7c a printing or
+# failing run-shell hook ends the server when its client is gone. Chained and
+# program record commands also wait up to 60 s under the default timeout so
+# multi-command chains survive slow hooks.
+sub _leave_opts ($self, %options) {
+    my $keep  = delete $options{_keep_timeout};
+    my $leave = $options{_leave} || $self->{_default_timeout};
+    my $drain = $options{_drain} || $self->{_default_max_output};
+    return (
+        %options,
+        ($leave ? (_leave => true) : ()),
+        ($drain ? (_drain => true) : ()),
+        (
+            !$keep && $self->{_default_timeout} && !exists $options{timeout}
+            ? (timeout => 60)
+            : ()
+        ),
+    );
+}
+
+sub _raw_op ($self, $argv, %options) {
 
     # Preserve framing bytes even when the caller's locale is not UTF-8.
-    $self->_process_op([$self->_prefix, '-u', @literal], %options);
+    $self->_process_op(
+        [$self->_prefix, '-u', _literal_args($argv)],
+        $self->_leave_opts(%options, _keep_timeout => true)
+    );
 }
 
 sub _checked ($self, $operation) {
@@ -133,6 +168,25 @@ sub _cmd_op ($self, $argv, %options) {
     $self->_checked($self->_raw_op($argv, %options));
 }
 
+# Several commands in one tmux call. Nothing else runs in the daemon between
+# them, and the first that fails ends the call.
+#
+# The client of a kill-pane is never stopped. A hook of the user's can run a job
+# after the removal, and from 3.5 to 3.7c tmux ends, with every session, when it
+# prints what that job wrote, or that it failed, to a client that is gone.
+# https://github.com/tmux/tmux/blob/3.7c/cmd-run-shell.c#L78-L105
+sub _chain_op ($self, @commands) {
+    my $removes = grep { $_->[0] eq 'kill-pane' } @commands;
+    my @argv    = map  { (';', _literal_args($_)) } @commands;
+    shift @argv;
+    $self->_checked(
+        $self->_process_op(
+            [$self->_prefix, '-u', @argv],
+            $self->_leave_opts($removes ? (_leave => true) : ())
+        )
+    );
+}
+
 sub at_least ($class, $version, $minimum) {
     LibTmux::Schema->_version_at_least($version, $minimum);
 }
@@ -145,38 +199,127 @@ sub _binary_op ($self) {
         sub ($result) {
             my $version = $result->stdout;
             $version =~ s/\s+\z//;
+            my $floor = LibTmux::Schema->catalog->{minimum_tmux};
             LibTmux::X::Unsupported->throw(
-                message => "tmux 3.3a or newer required; found $version")
-                unless $self->at_least($version, '3.3a');
+                message => "tmux $floor or newer required; found $version")
+                unless $self->at_least($version, $floor);
             $self->{binary_version} = $version;
             return $version;
         }
         );
 }
 
-sub _identity_op ($self) {
+# From 3.7 tmux stops expanding a format after 100 ms and prints what it has,
+# so a busy host cuts rows off. A cut row is asked for again, up to this often.
+# https://github.com/tmux/tmux/blob/3.7/format.c#L124-L125
+my $ATTEMPTS = 10;
+
+# One row whose last field is never empty in tmux, or undef where it was cut:
+# with that field filled, tmux had time for all before it.
+sub _whole ($line, @fields) {
+    my $rows;
+    try { $rows = LibTmux::Codec->decode($line, scalar @fields) }
+    catch ($error) {
+        return undef if blessed($error) && $error->isa('LibTmux::X::Codec');
+        die $error;
+    }
+    return undef unless @$rows == 1 && length $rows->[0][-1];
+    my %row;
+    @row{@fields} = $rows->[0]->@*;
+    return \%row;
+}
+
+# The first whole row among the lines of a reply.
+sub _first_whole ($text, @fields) {
+    for my $line (split /^/, $text) {
+        my $row = _whole($line, @fields);
+        return $row if $row;
+    }
+    return undef;
+}
+
+# What a tmux call printed, with the error where it exited with another code
+# than 0. A hook of the user's runs in the call that sets it off: it can print
+# into the reply and fail the call after its commands have all run. So what
+# the reply holds tells whether they did.
+sub _reply_op ($self, $operation) {
+    return $operation->then(sub ($result) { return {text => $result->stdout} })
+        ->catch(\&_failed);
+}
+
+# A failure without a result is no answer of tmux, but what a check found.
+sub _failed ($error) {
+    die $error
+        unless blessed($error)
+        && (grep { $error->isa("LibTmux::X::$_") }
+        qw(Command NoSuchTarget NoServer))
+        && $error->result;
+    return {text => $error->result->stdout, error => $error};
+}
+
+# Whether to ask again after a reply without its whole record. tmux prints at
+# least an empty line for a record it cut off, also when a hook fails the call.
+# A failed call that printed nothing was refused.
+sub _again ($reply, $left) {
+    return true if $left > 1 && (!$reply->{error} || length $reply->{text});
+    die $reply->{error} if $reply->{error};
+    return false;
+}
+
+# A field is the name of a tmux variable, or a format of its own.
+sub _format (@fields) {
+    return join "\t", map { /#/ ? $_ : LibTmux::Codec->format($_) } @fields;
+}
+
+sub _record_op ($self, $target, $fields, $left = $ATTEMPTS) {
+    return $self->_reply_op(
+        $self->_cmd_op(
+            ['display-message', '-p', '-t', $target, _format(@$fields)],
+            $self->_leave_opts
+        )
+    )->then(
+        sub ($reply) {
+            my $row = _first_whole($reply->{text}, @$fields);
+            return $row if $row;
+            return $self->_record_op($target, $fields, $left - 1)
+                if _again($reply, $left);
+            LibTmux::X::Codec->throw(
+                message => "tmux gave no whole record in $ATTEMPTS replies: "
+                    . join(' ', @$fields));
+        }
+    );
+}
+
+sub _identity_op ($self, $left = $ATTEMPTS) {
     my @fields = qw(socket_path pid start_time version);
     my $format = LibTmux::Codec->format(@fields);
-    return $self->_cmd_op(['display-message', '-p', $format])->then(
+    return $self->_cmd_op(['display-message', '-p', $format],
+        $self->_leave_opts)->then(
         sub ($result) {
-            my $rows = LibTmux::Codec->decode($result->stdout, scalar @fields);
+            return {text => $result->stdout};
+        }
+        )->catch(\&_failed)->then(
+        sub ($reply) {
+            my $row = _first_whole($reply->{text}, @fields);
+            return $self->_identity_op($left - 1)
+                if !$row && _again($reply, $left);
             LibTmux::X::Codec->throw(
                 message => 'expected one server identity row')
-                unless @$rows == 1;
-            my %identity;
-            @identity{@fields} = $rows->[0]->@*;
+                unless $row;
+            my %identity = %$row;
             LibTmux::X::Codec->throw(message => 'invalid daemon identity')
                 unless $identity{pid} =~ /\A[1-9][0-9]*\z/
                 && $identity{start_time} =~ /\A[0-9]+\z/
                 && length $identity{socket_path};
+            my $floor = LibTmux::Schema->catalog->{minimum_tmux};
             LibTmux::X::Unsupported->throw(
-                message => 'connected daemon is below tmux 3.3a')
-                unless $self->at_least($identity{version}, '3.3a');
+                message => "connected daemon is below tmux $floor")
+                unless $self->at_least($identity{version}, $floor);
             $identity{server_id}  = $identity{socket_path};
             $identity{generation} = "$identity{pid}/$identity{start_time}";
             return \%identity;
         }
-    );
+        );
 }
 
 sub _list_op ($self, $kind, $version) {
@@ -415,9 +558,7 @@ sub _target_op ($self, $kind, $target) {
 }
 
 sub _pane_command ($args) {
-    LibTmux::X::InvalidArgument->throw(
-        message => 'command and shell_command are exclusive')
-        if exists($args->{command}) && exists($args->{shell_command});
+    _check_command($args);
     if (exists $args->{shell_command}) {
         LibTmux::X::InvalidArgument->throw(
             message => 'shell_command must be a NUL-free string')
@@ -428,14 +569,6 @@ sub _pane_command ($args) {
     }
     return () unless exists $args->{command};
     my $argv = $args->{command};
-    LibTmux::X::InvalidArgument->throw(
-        message => 'command must be a nonempty literal argument array')
-        unless ref($argv) eq 'ARRAY' && @$argv;
-    for (@$argv) {
-        LibTmux::X::InvalidArgument->throw(
-            message => 'command arguments must be NUL-free scalars')
-            if !defined($_) || ref($_) || /\0/;
-    }
     return ($^X, '-e', 'exec {$ARGV[0]} @ARGV or exit 127', '--', $argv->[0])
         if @$argv == 1;
     return @$argv;
@@ -516,6 +649,488 @@ sub _created_op ($self, $argv, $kind) {
                     );
                 }
             );
+        }
+    );
+}
+
+# Refuse from the registry that capabilities.json is generated from.
+sub _supported ($self, $version, @keys) {
+    for my $entry (LibTmux::Schema->catalog->{capabilities}->@{@keys}) {
+        LibTmux::X::Unsupported->throw(message =>
+"$entry->{id} needs tmux $entry->{since} or newer; found $version"
+        ) unless $self->at_least($version, $entry->{since});
+    }
+    return;
+}
+
+# One read names the daemon's release and generation, the pane and the process
+# in it, so none can change between a check and the answer that comes with it.
+#
+# A handle that has found another process in its pane stays lost. From 3.8 what
+# that one leaves can look like the end of the program.
+sub _program_op ($self, $program, $any_release = false) {
+    return LibTmux::Operation->value({respawned => true}) if $program->{lost};
+    my $own    = $program->{own};
+    my @fields = (
+        qw(socket_path pid start_time version pane_id pane_pid pane_tty),
+        $own, qw(pane_dead pane_dead_status pane_dead_signal pane_pipe pid)
+    );
+
+    # tmux learns how a process ended as it reaps it. So a pane that held one
+    # gone before this read reports an end, unless it was respawned since.
+    # https://github.com/tmux/tmux/blob/3.8/server.c#L467-L515
+    my $gone = LibTmux::Program::_reaped($program->{process});
+    return $self->_record_op($program->pane_id, \@fields)->then(
+        sub ($row) {
+            $self->_supported($row->{version}, 'program_owned')
+                unless $any_release;
+            LibTmux::X::StaleReference->throw(
+                message => 'program belongs to another server generation')
+                unless $row->{socket_path} eq $program->server_id
+                && "$row->{pid}/$row->{start_time}" eq $program->generation;
+
+            # display-message answers for a target it cannot find.
+            LibTmux::X::NoSuchTarget->throw(
+                message => 'program pane no longer exists')
+                unless $row->{pane_id} eq $program->pane_id;
+            $row->{respawned} = $program->{lost} ||=
+                _respawned($row, $own, $program->{process}{id});
+            return $row
+                if $row->{respawned}
+                || !$gone
+                || length $row->{pane_pid}
+                || LibTmux::Program::_exit($row);
+            return $self->_local_op($program)->then(
+                sub ($local) {
+                    $row->{respawned} = $program->{lost} ||= $local;
+                    return $row;
+                }
+            );
+        }
+    );
+}
+
+# tmux keeps the command a pane was last started with. From 3.8 it names no
+# process once the program's terminal is closed, so there a respawn with the
+# same command does not show.
+# https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585
+#
+# From 3.8a a pane emptied with respawn-pane -E has no terminal; a program that
+# closed its own leaves the name.
+# https://github.com/tmux/tmux/blob/3.8a/spawn.c#L458-L466
+sub _respawned ($row, $own, $id) {
+    return true unless $row->{$own} && length $row->{pane_tty};
+    return length $row->{pane_pid}  && $row->{pane_pid} ne $id;
+}
+
+# Whether the daemon runs in our PID namespace. One in another container can
+# answer on the same socket, and its process IDs name other processes here.
+#
+# The job is the condition of an if-shell, and not a run-shell that prints the
+# link. From 3.5 to 3.7c tmux ends, with every session, when it prints what a
+# run-shell job wrote, or that it failed, to a client that is gone. It prints
+# neither for if-shell, and runs no command of a client that is gone.
+# https://github.com/tmux/tmux/blob/3.7c/cmd-run-shell.c#L78-L105
+# https://github.com/tmux/tmux/blob/3.7c/cmd-if-shell.c#L137-L175
+sub _local_op ($self, $program) {
+    my $link = '/proc/self/ns/pid';
+    my $here = readlink($link) // return LibTmux::Operation->value(false);
+    my $yes  = 'libtmux-local';
+    my $ask  = $self->_guarded_op(
+        sub {
+            $self->_identity_op->then(
+                sub ($identity) {
+                    LibTmux::X::StaleReference->throw(message =>
+                            'program belongs to another server generation')
+                        unless $identity->{generation} eq $program->generation;
+                    $self->_chain_op(
+                        _guard(undef, $identity, qw(pid start_time)),
+                        [
+                            'if-shell',
+                            qq(test "\$(readlink $link)" = '$here'),
+                            "display-message -p $yes"
+                        ]
+                    );
+                }
+            );
+        }
+    );
+    return $self->_reply_op($ask)->then(
+        sub ($reply) {
+            return !!grep { $_ eq "$yes\n" } split /^/, $reply->{text};
+        }
+    );
+}
+
+sub _own_row ($row) {
+    LibTmux::X::StaleReference->throw(
+        message => 'program pane was respawned and no longer holds the program',
+        respawned => true
+    ) if $row->{respawned};
+    return $row;
+}
+
+# What tells one holder of a pane from the next.
+my @HOLDER = qw(pid start_time pane_pid pane_tty);
+
+# tmux has no such command: a call that reaches it fails there, before the
+# commands that follow.
+my $REFUSAL = 'libtmux-refused';
+
+# The first command of a call whose others may act only on what an earlier
+# read saw. The comparison alone would pass when tmux cuts both sides off.
+sub _guard ($target, $row, @fields) {
+    my $seen = join '/', map { /#/ ? $_ : "#{$_}" } @fields;
+    my $held = join '/', $row->@{@fields};
+    return [
+        'if-shell', '-F',
+        (defined $target ? ('-t', $target) : ()),
+        "#{?#{==:$seen,$held},#{pid},}",
+        '', $REFUSAL
+    ];
+}
+
+# Run an operation that starts with a guard, and build it again from a fresh
+# read when the guard refused it.
+sub _guarded_op ($self, $build, $left = $ATTEMPTS) {
+    return $build->()->catch(
+        sub ($error) {
+            die $error
+                unless blessed($error)
+                && $error->isa('LibTmux::X::Command')
+                && $error->message =~ /unknown command: $REFUSAL/;
+            return $self->_guarded_op($build, $left - 1) if $left > 1;
+            LibTmux::X::Codec->throw(
+                message => "tmux refused the commands $ATTEMPTS times");
+        }
+    );
+}
+
+# Act on the program's pane only while the program holds it.
+sub _held_op ($self, $program, $commands, $any_release = false) {
+    return $self->_guarded_op(
+        sub {
+            $self->_program_op($program, $any_release)->then(\&_own_row)->then(
+                sub ($row) {
+                    $self->_chain_op(
+                        _guard(
+                            $program->pane_id, $row,
+                            @HOLDER,           $program->{own}
+                        ),
+                        $commands->()
+                    );
+                }
+            );
+        }
+    );
+}
+
+sub _screen_op ($self, $program, $lines, $bytes, $left = $ATTEMPTS) {
+    my $pane = $program->pane_id;
+
+    # tmux reads the count as an int and, given one it cannot read, captures
+    # the visible screen alone.
+    my $from   = $lines < 2**31 ? $lines : 2**31 - 1;
+    my @fields = (
+        qw(history_size history_added history_collected),
+        @LibTmux::Program::BEGAN,
+        qw(alternate_on pane_dead pane_dead_status pane_dead_signal pid)
+    );
+
+    # The program's rows end where the record starts. It can print rows that
+    # look like one, but not with a mark made for this call.
+    my $mark    = _mark();
+    my $capture = sub {
+        ['capture-pane', '-p', '-J', '-t', $pane, '-S', -$from],
+            ['display-message', '-p', '-t', $pane,
+            "$mark\t" . _format(@fields)];
+    };
+    return $self->_reply_op($self->_held_op($program, $capture))->then(
+        sub ($reply) {
+            if ($reply->{text} =~ /\A(.*^|)\Q$mark\E\t([^\n]*\n)/ms) {
+                my ($screen, $record) = ($1, $2);
+                my $row = _whole($record, @fields);
+                return LibTmux::Program::_screen($screen, $row, $lines, $bytes,
+                    $program->{began})
+                    if $row;
+            }
+            return $self->_screen_op($program, $lines, $bytes, $left - 1)
+                if _again($reply, $left);
+            LibTmux::X::Codec->throw(
+                message => "tmux gave no whole record in $ATTEMPTS replies: "
+                    . join(' ', @fields));
+        }
+    );
+}
+
+# tmux executes two or more arguments itself. It hands a single argument to a
+# shell, and writes its own PATH, PWD, SHELL and TMUX_PANE over the values -e
+# gives, so env starts those. env takes the environment as arguments: none of
+# it can change how env itself runs.
+# https://github.com/tmux/tmux/blob/3.7/spawn.c#L322-L348
+# https://github.com/tmux/tmux/blob/3.7/spawn.c#L427-L431
+# https://github.com/tmux/tmux/blob/3.7/spawn.c#L459-L487
+sub _program_command ($argv, $environment) {
+    my @pairs = map { "$_=$environment->{$_}" } sort keys %$environment;
+    return ((map { ('-e', $_) } @pairs), '--', @$argv)
+        if @$argv > 1
+        && !grep { exists $environment->{$_} } qw(PATH PWD SHELL TMUX_PANE);
+    LibTmux::X::InvalidArgument->throw(
+        message => 'env cannot start a program whose name is - or holds =')
+        if $argv->[0] =~ /=|\A-\z/;
+    return ('--', '/usr/bin/env', '--', @pairs, @$argv);
+}
+
+my @PLACED = qw(socket_path pid start_time version
+    session_id window_id pane_id pane_pid pane_start_command pid);
+
+# The handle on the placeholder that was started with this mark, if a row of the
+# text is about it. A hook of the user's can print one about another pane.
+sub _marked ($text, $mark) {
+    for my $line (split /^/, $text) {
+        my $row = _whole($line, @PLACED);
+        return _placeholder($row, $mark)
+            if $row && $row->{pane_start_command} =~ / \Q$mark\E\z/;
+    }
+    return undef;
+}
+
+# Find the pane whose placeholder was started with this mark.
+sub _marked_op ($self, $mark, $left = $ATTEMPTS) {
+    return $self->_reply_op(
+        $self->_cmd_op(
+            ['list-panes', '-a', '-F', LibTmux::Codec->format(@PLACED)],
+            $self->_leave_opts
+        )
+    )->then(
+        sub ($reply) {
+            my $holder = _marked($reply->{text}, $mark);
+            return $holder if $holder;
+            my $cut = grep { !_whole($_, @PLACED) } split /^/, $reply->{text};
+            return $self->_marked_op($mark, $left - 1) if $cut && $left > 1;
+            LibTmux::X::Codec->throw(
+                message =>
+                    'tmux did not say which pane it created for the program'
+                    . (
+                    $cut ? "; one whose command ends in $mark can be left" : ''
+                    )
+            );
+        }
+    );
+}
+
+# A word that nothing else in tmux bears.
+sub _mark () { return join '-', 'libtmux', $$, int(time), int rand 2**32 }
+
+# Create a pane around a placeholder, a shell that waits, and return a handle
+# on that.
+sub _place_op ($self, $args, $stop) {
+    my $mark   = _mark();
+    my @create = ('-d', '-P', '-F', LibTmux::Codec->format(@PLACED));
+    my @wait   = ('--', '/bin/sh', '-c', 'read -r line', $mark);
+    my @size =
+        map { exists $args->{$_->[1]} ? ($_->[0], $args->{$_->[1]}) : () }
+        (['-x', 'width'], ['-y', 'height']);
+    my $create = $self->_guarded_op(
+        sub {
+            return $self->_target_op('session', $args->{session})->then(
+                sub ($target) {
+                    my ($id, $identity) = @$target;
+                    $self->_supported($identity->{version}, 'program_owned');
+                    $stop->();
+                    return $self->_chain_op(
+                        _guard("$id:", $identity, qw(pid start_time)),
+                        ['new-window', @create, '-t', "$id:", @wait]
+                    );
+                }
+            ) if exists $args->{session};
+            return $self->_identity_op->catch(
+                sub ($error) {
+                    die $error
+                        unless blessed($error)
+                        && $error->isa('LibTmux::X::NoServer');
+                    return undef;
+                }
+            )->then(
+                sub ($identity) {
+
+                    # Where no daemon answers the checked executable will
+                    # become it.
+                    $self->_supported(
+                          $identity
+                        ? $identity->{version}
+                        : $self->{binary_version},
+                        'program_owned'
+                    );
+                    $stop->();
+                    return $self->_chain_op(
+                        (
+                            $identity
+                            ? _guard(undef, $identity, qw(pid start_time))
+                            : ()
+                        ),
+                        ['new-session', @create, @size, @wait]
+                    );
+                }
+            );
+        }
+    );
+    return $self->_reply_op($create)->then(
+        sub ($reply) {
+            return _marked($reply->{text}, $mark)
+                // $self->_marked_op($mark)
+                ->catch(sub ($error) { die $reply->{error} // $error });
+        }
+    )->catch(
+        sub ($error) {
+
+            # tmux can have created the pane without an answer to this call.
+            die $error
+                unless blessed($error)
+                && $error->dispatched
+                && grep { $error->isa("LibTmux::X::$_") }
+                qw(Timeout OutputLimit Transport);
+            my $fail = sub { die $error };
+            return $self->_marked_op($mark)
+                ->then(sub ($holder) { $self->_undo_op($holder, $error) })
+                ->catch($fail);
+        }
+    );
+}
+
+# The option that keeps what tmux started in the pane: the process ID and the
+# command. The full stop shows that tmux had time for all of it.
+my $RECEIPT = '@libtmux_program';
+my $STARTED = '#{pane_pid} #{pane_start_command} .';
+
+sub _placeholder ($row, $mark) {
+    return LibTmux::Program->_new(
+        server_id  => $row->{socket_path},
+        generation => "$row->{pid}/$row->{start_time}",
+        daemon     => $row->{pid},
+        own        => "#{m:* $mark,#{pane_start_command}}",
+        process    => LibTmux::Program::_recorded($row->@{qw(pane_pid pid)}),
+        map { $_ => $row->{$_} } qw(session_id window_id pane_id)
+    );
+}
+
+# The handle on the program that took the place of the placeholder, or undef
+# when tmux has not recorded one.
+sub _became ($holder, $row) {
+    my ($id) = $row->{$RECEIPT} =~ /\A([1-9][0-9]*) .* \.\z/s or return undef;
+    my $process = LibTmux::Program::_recorded($id, $holder->{daemon});
+
+    # /proc showed the placeholder, so a program it does not show has ended.
+    $process->{started} //= '' if defined $holder->{process}{started};
+    return LibTmux::Program->_new(
+        %$holder,
+        process => $process,
+        began   => {$row->%{@LibTmux::Program::BEGAN}},
+        own     => "#{==:#{$RECEIPT},$id #{pane_start_command} .}"
+    );
+}
+
+# Remove the pane a failed start created, on any release, and report why the
+# start failed. Somebody else's process in it stays, and so does a pane of
+# another daemon that answers now.
+sub _undo_op ($self, $holder, $error) {
+    my $fail = sub { die $error };
+    my $pane = $holder->pane_id;
+    return $self->_record_op($pane, [$RECEIPT, 'pid'])->then(
+        sub ($row) {
+            $self->_held_op(_became($holder, $row) // $holder,
+                sub { ['kill-pane', '-t', $pane] }, true);
+        }
+    )->then($fail)->catch($fail);
+}
+
+sub _check_command ($args) {
+    LibTmux::X::InvalidArgument->throw(
+        message => 'command and shell_command are exclusive')
+        if exists($args->{command}) && exists($args->{shell_command});
+    return unless exists $args->{command};
+    my $argv = $args->{command};
+    LibTmux::X::InvalidArgument->throw(
+        message => 'command must be a nonempty literal argument array')
+        unless ref($argv) eq 'ARRAY' && @$argv;
+    for (@$argv) {
+        LibTmux::X::InvalidArgument->throw(
+            message => 'command arguments must be NUL-free scalars')
+            if !defined($_) || ref($_) || /\0/;
+    }
+    return;
+}
+
+sub _start_program_op ($self, %args) {
+    _check_command(\%args);
+    my @command = _program_command($args{command}, $args{environment} // {});
+    LibTmux::X::InvalidArgument->throw(
+        message => 'width and height need a new session; omit session')
+        if exists($args{session})
+        && (exists($args{width}) || exists($args{height}));
+    unshift @command, ('-c', _literal_format($args{cwd})) if exists $args{cwd};
+    my $gone = $args{-gone} // sub { false };
+
+    # Thrown inside the start, so the pane it created is removed as after
+    # any other failure.
+    my $stop = sub {
+        LibTmux::X::Cancelled->throw(message => 'program start was cancelled')
+            if $gone->();
+    };
+    return $self->_place_op(\%args, $stop)->then(
+        sub ($holder) {
+            my $pane = $holder->pane_id;
+
+            # The placeholder does not exit, so retention is on before the
+            # program runs and a program that exits at once is still kept.
+            my %retain =
+                ('remain-on-exit' => 'on', 'remain-on-exit-format' => '');
+            my @run =
+                map { ['set-option', '-p', '-t', $pane, '--', $_, $retain{$_}] }
+                sort keys %retain;
+
+            # A respawn clears the screen and keeps the history, where what
+            # the placeholder printed can have scrolled.
+            push @run, ['clear-history', '-t', $pane];
+            push @run, ['respawn-pane', '-k', '-t', $pane, @command];
+
+            # One command records both the process and its command: a hook of
+            # the user's can make tmux wait after any, and meanwhile the
+            # program can end, which hides its ID from 3.8, or the pane can be
+            # respawned. Where the record was cut off it is made again.
+            push @run,
+                ['set-option', '-p', '-F', '-t', $pane, $RECEIPT, $STARTED];
+            push @run,
+                (
+                [
+                    'if-shell',
+                    '-F',
+                    '-t',
+                    $pane,
+                    "#{?#{m:* .,#{$RECEIPT}},,#{pid}}",
+                    "set-option -p -F -t '$pane' $RECEIPT '$STARTED'"
+                ]
+                ) x 2;
+            my @fields = ($RECEIPT, @LibTmux::Program::BEGAN, 'pid');
+            push @run, ['display-message', '-p', '-t', $pane, _format(@fields)];
+            return $self->_reply_op(
+                $self->_held_op($holder, sub { $stop->(); @run }))->then(
+                sub ($reply) {
+                    my $row = _first_whole($reply->{text}, @fields);
+                    die $reply->{error}
+                        if $reply->{error} && !length $reply->{text};
+                    return $row // $self->_record_op($pane, \@fields);
+                }
+                )->then(
+                sub ($row) {
+                    my $program = _became($holder, $row);
+                    LibTmux::X::Codec->throw(message =>
+                            'tmux gave no process ID for the program it started'
+                    ) unless $program;
+                    $stop->();
+                    return $program;
+                }
+                )->catch(sub ($error) { $self->_undo_op($holder, $error) });
         }
     );
 }
@@ -803,6 +1418,93 @@ sub _prepare ($self, $name, %args) {
             }
             );
     }
+    if ($name eq 'start_program') { return $self->_start_program_op(%args) }
+    if ($name eq 'poll_program') {
+        return $self->_program_op($args{program})->then(\&_own_row)->then(
+            sub ($row) {
+
+                # Tells a wait whether output can still come.
+                $args{-row}->$* = $row if $args{-row};
+                return LibTmux::Program::_exit($row);
+            }
+        );
+    }
+    if ($name eq 'capture_program') {
+        return $self->_screen_op(
+            $args{program},
+            $args{lines}     // 2000,
+            $args{max_bytes} // 1024 * 1024
+        );
+    }
+    if ($name eq 'terminate_program') {
+        my ($signal, $known) =
+            LibTmux::Program::_signal($args{signal} // 'TERM');
+        LibTmux::X::InvalidArgument->throw(
+            message => 'signal must be a signal name such as TERM')
+            unless $signal && defined $known;
+        my $program      = $args{program};
+        my $already_lost = $program->{lost};
+        my $process      = $program->{process};
+        my $foreign      = sub ($row) {
+            _own_row($row);
+            LibTmux::X::Transport->throw(message =>
+                    '/proc does not show the processes of this tmux server');
+        };
+        return $self->_program_op($program)->then(
+            sub ($row) {
+                _own_row($row) if $already_lost;
+                my $gone = sub { _own_row($row); return false };
+                return false
+                    if !$row->{respawned} && LibTmux::Program::_exit($row);
+                $foreign->($row) unless defined $process->{started};
+                return $self->_local_op($program)->then(
+                    sub ($local) {
+                        $foreign->($row) unless $local;
+                        return $gone->()
+                            unless LibTmux::Program::_running($process);
+                        return true if kill $signal, $process->{id};
+                        return $gone->() if $!{ESRCH};
+                        LibTmux::X::Transport->throw(message =>
+"signal $known to process $process->{id} failed: $!"
+                        );
+                    }
+                );
+            }
+        );
+    }
+    if ($name eq 'close_program') {
+        my $program = $args{program};
+        my $sent    = false;
+        my $remove  = sub {
+            $sent = true;
+            return ['kill-pane', '-t', $program->pane_id];
+        };
+        return $self->_held_op($program, $remove)->then(sub { undef })->catch(
+            sub ($error) {
+                die $error
+                    unless $sent
+                    && blessed($error)
+                    && grep { $error->isa("LibTmux::X::$_") }
+                    qw(Command Timeout OutputLimit Transport);
+
+                # A hook that runs after the removal can fail the call, or keep
+                # it from ending in time.
+                return $self->_program_op($program)->then(sub { die $error });
+            }
+        )->catch(
+            sub ($error) {
+
+                # The pane cannot outlive its daemon generation. One that
+                # somebody else respawned is still there.
+                die $error
+                    unless blessed($error)
+                    && !$error->{respawned}
+                    && grep { $error->isa("LibTmux::X::$_") }
+                    qw(NoSuchTarget NoServer StaleReference);
+                undef;
+            }
+        );
+    }
     if ($name eq 'batch') {
         LibTmux::X::InvalidArgument->throw(
             message => 'batch needs an array of argv arrays')
@@ -879,7 +1581,12 @@ sub _prepare ($self, $name, %args) {
     LibTmux::X::InvalidArgument->throw(message => "unknown operation $name");
 }
 
-sub operation ($self, $name, %args) {
+sub operation ($self, $name, %args) { $self->_operation($name, \%args) }
+
+# The async facade adds what no caller may pass: a probe that tells a program
+# start its caller has given up.
+sub _operation ($self, $name, $given, %private) {
+    my %args = %$given;
     $self->_validate_options($name, \%args);
     for my $key (qw(argv keys command)) {
         $args{$key} = [$args{$key}->@*] if ref($args{$key}) eq 'ARRAY';
@@ -892,6 +1599,7 @@ sub operation ($self, $name, %args) {
         require LibTmux::QueryPlan;
         return LibTmux::Operation->value(LibTmux::QueryPlan->new(%args));
     }
+    %args = (%args, %private);
     my $operation = $self->_prepare($name, %args);
     return $self->_binary_op->then(sub { $operation });
 }
@@ -958,7 +1666,10 @@ sub _validate_options ($self, $name, $args) {
                 && $value <= 86400;
         }
         elsif ($type eq 'callback') { $valid = ref($value) eq 'CODE' }
-        elsif ($type eq 'handle')   { $valid = defined(fileno($value)) }
+        elsif ($type eq 'program') {
+            $valid = blessed($value) && $value->isa('LibTmux::Program');
+        }
+        elsif ($type eq 'handle') { $valid = defined(fileno($value)) }
         elsif ($type eq 'environment') {
             $valid = ref($value) eq 'HASH';
             if ($valid) {
@@ -976,10 +1687,11 @@ sub _validate_options ($self, $name, $args) {
     }
 }
 
-sub _run ($self, $operation) {
+sub _run ($self, $operation, $shielded = false) {
     my ($value, $error, $finished);
     $operation->run(
         sub ($request, $done, $fail) {
+            $request->{shielded} = true if $shielded;
             try { $done->(LibTmux::Transport->run(%$request)) }
             catch ($caught) { $fail->($caught) }
             return sub { };
@@ -1149,6 +1861,220 @@ sub delete_buffer ($self, %args) {
     $self->_run($self->operation('delete_buffer', %args));
 }
 
+# The caller's handler for each signal that has one, as code.
+sub _handlers () {
+    my %handler;
+    for my $name (keys %SIG) {
+        my $handler = $SIG{$name} // '';
+        next if $name =~ /\A__/ || $handler =~ /\A(?:DEFAULT|IGNORE|)\z/;
+        my ($number) = LibTmux::Program::_signal($name);
+        next if (LibTmux::Program::_signal($number))[1] ne $name;
+        no strict 'refs';
+        $handler = \&{$handler =~ /::/ ? $handler : "main::$handler"}
+            unless ref $handler;
+        $handler{$name} = {number => $number, code => $handler};
+    }
+    return \%handler;
+}
+
+# Run code while signals are blocked. Perl calls the handler of one that came
+# before as it runs, so that can die, and has to leave the mask as it was.
+sub _blocked ($signals, $code) {
+    my $old = POSIX::SigSet->new;
+    POSIX::sigprocmask(POSIX::SIG_BLOCK(), POSIX::SigSet->new, $old);
+    my ($failed, $error);
+    try {
+        POSIX::sigprocmask(POSIX::SIG_BLOCK(), $signals);
+        $code->();
+    }
+    catch ($caught) { $failed = true; $error = $caught }
+    POSIX::sigprocmask(POSIX::SIG_SETMASK(), $old);
+    die $error if $failed;
+}
+
+# Run code with the caller's signal handlers held back, and pass it a function
+# that lets them run. One that dies while tmux creates or removes a pane would
+# leave a pane that nobody can name. One handler stands in for all of them
+# until the end: Perl runs handlers also while it sets another one, so changing
+# them in between would let a second signal through. A signal that was still
+# held at the end is sent again.
+#
+# The exception of a handler can be lost on its way, as Perl only warns about one
+# that leaves a destructor. So it is kept, and thrown when the code that the
+# handlers interrupt asks for it or ends.
+sub _hold ($code) {
+    my $handlers = _handlers();
+    my $signals =
+        POSIX::SigSet->new(map { $_->{number} } values %$handlers);
+    my $open = false;
+    my (%held, $died);
+    my $answer = sub ($name, @more) {
+        if (!$open) { $held{$name} = true; return }
+        try { $handlers->{$name}{code}->($name, @more) }
+        catch ($error) { $open = false; $died //= [$error]; die $error }
+    };
+    my $check = sub { die $died->[0] if $died };
+    my $let   = sub ($run = sub { }) {
+        my ($value, $error, $failed);
+        try {
+            $open = true;
+            for my $name (keys %held) { delete $held{$name}; $answer->($name) }
+            $value = $run->($check);
+        }
+        catch ($caught) { $failed = true; $error = $caught }
+        $open = false;
+        $check->();
+        die $error if $failed;
+        return $value;
+    };
+    _blocked(
+        $signals,
+        sub {
+            for my $handler (values %$handlers) {
+                my $action = POSIX::SigAction->new($answer);
+                $action->safe(1);
+                $handler->{action} = POSIX::SigAction->new;
+                POSIX::sigaction($handler->{number}, $action,
+                    $handler->{action});
+            }
+        }
+    );
+    my ($value, $error, $failed);
+    try { $value = $code->($let) }
+    catch ($caught) { $failed = true; $error = $caught }
+    _blocked(
+        $signals,
+        sub {
+            for my $name (keys %$handlers) {
+
+                # A handler of the caller's can have set another one.
+                my $now = $SIG{$name};
+                POSIX::sigaction($handlers->{$name}->@{qw(number action)})
+                    if ref $now && $now == $answer;
+            }
+            kill $_, $$ for keys %held;
+        }
+    );
+    die $error if $failed;
+    return $value;
+}
+
+# The commands that create and remove a pane also finish when a terminal
+# interrupts the whole process group.
+sub _remove ($self, $program) {
+    $self->_run($self->operation('close_program', program => $program), true);
+}
+
+sub start_program ($self, %args) {
+    my $start = $self->operation('start_program', %args);
+    return _hold(
+        sub ($let) {
+            my $program = $self->_run($start, true);
+
+            # A handler that dies now takes the program from the caller.
+            try { $let->() }
+            catch ($error) {
+                try { $self->_remove($program) }
+                catch ($ignored) { }
+                die $error;
+            }
+            return $program;
+        }
+    );
+}
+
+sub poll_program ($self, %args) {
+    $self->_run($self->operation('poll_program', %args));
+}
+
+sub wait_program ($self, %args) {
+    $self->_validate_options('wait_program', \%args);
+    return _hold(
+        sub ($let) {
+            $let->(sub ($check) { $self->_wait($check, %args) });
+        }
+    );
+}
+
+sub _wait ($self, $check, %args) {
+    my $deadline = exists $args{timeout} ? _now() + $args{timeout} : undef;
+    my $pause    = 0.01;
+    my ($ended, $known);
+    while (true) {
+        $check->();
+        my $row;
+        try {
+            $ended = $self->_run(
+                $self->_operation(
+                    'poll_program',
+                    {program => $args{program}},
+                    -row => \$row
+                )
+            ) // $ended;
+        }
+        catch ($error) {
+            return $ended if $ended;
+            die $error;
+        }
+        my $now  = _now();
+        my $late = defined $deadline && $now >= $deadline;
+        $known //= $now if $ended;
+        return $ended
+            if $ended
+            && ($late
+            || LibTmux::Program::_settled($row, $now - $known,
+                defined $deadline));
+        LibTmux::X::Timeout->throw(
+            message => 'program still runs after the wait timeout')
+            if $late;
+        my $left = defined $deadline ? $deadline - $now : $pause;
+        select undef, undef, undef, $left < $pause ? $left : $pause;
+        $pause = $pause < 0.1 ? $pause * 2 : 0.2;
+    }
+}
+
+sub capture_program ($self, %args) {
+    $self->_run($self->operation('capture_program', %args));
+}
+
+sub terminate_program ($self, %args) {
+    $self->_run($self->operation('terminate_program', %args));
+}
+
+sub close_program ($self, %args) {
+    $self->_run($self->operation('close_program', %args));
+}
+
+sub run_program ($self, %args) {
+    $self->_validate_options('run_program', \%args);
+    my %wait =
+        map { $_ => delete $args{$_} } grep { exists $args{$_} } 'timeout';
+    my %screen = map { $_ => delete $args{$_} }
+        grep { exists $args{$_} } qw(lines max_bytes);
+    my $start = $self->operation('start_program', %args);
+    return _hold(
+        sub ($let) {
+            my $program = $self->_run($start, true);
+            my ($result, $failure);
+            my $finish = sub {
+                my $exit = $self->wait_program(program => $program, %wait);
+                my $screen =
+                    $self->capture_program(program => $program, %screen);
+                return {%$exit, %$screen, cleanup_error => undef};
+            };
+            try { $result = $let->($finish) }
+            catch ($error) { $failure = $error }
+
+            # Remove the pane on every path. A removal that fails takes nothing
+            # from what the run already knows.
+            try { $self->_remove($program) }
+            catch ($error) { $result->{cleanup_error} = $error }
+            die $failure if defined $failure;
+            return $result;
+        }
+    );
+}
+
 =head1 NAME
 
 LibTmux::Server - Explicit tmux acquisition and commands
@@ -1207,6 +2133,23 @@ something the application shows before relying on the output.
 =item Send literal text: L<send_text|/send_text>
 
 =item Read the screen: L<capture_pane|/capture_pane>
+
+=back
+
+B<Running a program.> Start a program from an argument array in a pane this
+library creates, wait for it to exit, and read its exit code or signal and the
+end of its output. The program keeps its pane after it exits, so a program that
+exits at once is still read. Closing removes that pane and nothing else. These
+methods need tmux 3.7 or newer: on an older daemon each one throws
+L<LibTmux::X/Unsupported> and changes nothing.
+
+=over 4
+
+=item Run to the end and clean up: L<run_program|/run_program>
+
+=item Start and observe: L<start_program|/start_program>, L<poll_program|/poll_program>, L<wait_program|/wait_program>, L<capture_program|/capture_program>
+
+=item End and remove: L<terminate_program|/terminate_program>, L<close_program|/close_program>
 
 =back
 
@@ -1301,6 +2244,10 @@ executables, absent daemons, vanished targets, stale handles, codec errors,
 timeouts, and output limits. Failures never become empty selections. Cancellation
 or a timeout after dispatch does not prove nonexecution or roll back effects.
 
+An exception that a signal handler of yours throws during a call is rethrown as
+it is. Perl drops one that arrives while a destructor runs, and warns about it;
+L</wait_program> and L</run_program> rethrow that one too.
+
 =head1 METHODS
 
 =head2 new
@@ -1317,8 +2264,13 @@ else neither C<-S> nor C<-L> is passed so tmux uses its default socket. Empty
 or whitespace-only values count as unset; other values are used untrimmed, and
 relative socket paths resolve against the current directory at construction.
 Defaults are executable C<tmux>, timeout 5 seconds, and an 8 MiB combined
-retained-output limit. C<env> is copied; child processes clear C<TMUX> and
-C<TMUX_PANE>. Invalid configuration throws L<LibTmux::X/InvalidArgument>.
+retained-output limit. When C<timeout> is omitted or C<undef>, the library
+never stops a running tmux client and waits up to 60 seconds for chained and
+program record commands before leaving the client to finish. When C<max_output>
+is omitted or C<undef>, excess output is discarded while draining so the client
+is not stopped. C<env> is copied; child processes clear C<TMUX> and
+C<TMUX_PANE>, and unblock C<SIGCHLD> so a new tmux daemon can reap pane exits.
+Invalid configuration throws L<LibTmux::X/InvalidArgument>.
 
     my $server = LibTmux::Server->new(socket_name => 'application');
 
@@ -1608,6 +2560,406 @@ is performed. This I/O reads current observed content without waiting for
 application work. Command/transport failures propagate through L<LibTmux::X>.
 
     my $bytes = $server->capture_pane(pane => $pane, start => -20);
+
+=head2 start_program
+
+C<start_program(command =E<gt> arrayref, session =E<gt> SessionE<verbar>session_id?, cwd =E<gt> path?, environment =E<gt> hashref?, width =E<gt> columns?, height =E<gt> rows?)>.
+
+Start C<command> in a new pane and return a L<LibTmux::Program> handle. The
+array is the program and its arguments exactly as given: no shell reads them,
+so spaces, C<$>, empty strings and a trailing C<;> arrive unchanged, and a
+one-element array runs that executable with no arguments. Without C<session>
+the pane is the only one of a new detached session, which C<width> and
+C<height> size; with C<session> it is a new window of that session. C<cwd>
+sets the starting directory passed to tmux; if C<chdir> fails, tmux falls back
+to the home directory and then C</>
+(L<spawn.c|https://github.com/tmux/tmux/blob/3.7c/spawn.c#L382-L387>,
+L<3.8|https://github.com/tmux/tmux/blob/3.8/spawn.c#L469-L474>).
+
+tmux executes the program itself, so nothing else writes to its terminal.
+C</usr/bin/env> starts it instead when the array has one element, which tmux
+would hand to a shell, or when C<environment> names C<PATH>, C<PWD>, C<SHELL>
+or C<TMUX_PANE>, which tmux would set itself. It writes nothing unless it
+cannot execute the program, and C<environment> acts on the program alone, not
+on C<env>. A loader variable in tmux's own environment, such as
+C<LD_PRELOAD>, acts on both. C<env> cannot start a program whose name is C<->
+or holds C<=>; that throws L<LibTmux::X/InvalidArgument>.
+
+A program name without a slash is looked up in the C<PATH> this process runs
+tmux with, not in the daemon's, or in the one C<environment> names.
+
+The pane is created around a placeholder, a shell that waits, with
+C<remain-on-exit> on, and only then becomes the program, so the pane and the
+exit evidence outlive a program that exits at once. Merged stdout and stderr
+are rendered by the terminal; there is no separate byte stream. Send input to
+L<LibTmux::Program/pane_id> with L</send_text> or L</send_keys>.
+
+C<environment> gives NAME/value pairs to the program, unchanged also for names
+a shell uses itself, such as C<IFS>. A name is made of letters, digits and
+underscores and starts with no digit; another one throws
+L<LibTmux::X/InvalidArgument>. Each pair is an argument
+of the tmux command that starts it, so this host's process list shows the
+values while that command runs. tmux keeps the arguments of the process it
+starts as long as the pane exists, in C<#{pane_start_command}> and in the pane
+option C<@libtmux_program> this method sets: those are the program's own, and
+also the pairs where C<env> starts it. tmux also keeps every command in its
+message log, so C<tmux show-messages> shows the values of C<environment> and the
+arguments of the program, also after the pane is closed, until C<message-limit>
+newer messages have replaced them or the server ends. Do not pass a secret this
+way.
+
+A program that cannot be executed does not fail the start; it reads as a
+program that exited. Where tmux executes it, L</wait_program> returns
+C<exit_code> 1 and there is no output: tmux reports no reason. Where C<env>
+does, C<exit_code> is 127 for a program that is not found and 126 for one that
+is found and cannot be executed, and L</capture_program> shows the reason
+C<env> printed.
+
+The connected daemon must provide the C<program-owned> capability, which
+starts at tmux 3.7. An older daemon throws
+L<LibTmux::X/Unsupported> before any session, window or pane is created, and
+so does an older executable when no daemon runs yet.
+
+A hook of yours that one of these tmux commands sets off runs in the same
+call. It can print, fail or take its time: the start goes by what tmux answers
+and still returns the program. A pane such a hook adds is not the program's
+and stays after L</close_program>, with its window and session.
+
+On tmux 3.7 to 3.7c an explicit C<timeout> or C<max_output> passed to L</new>,
+a cancelled Future or the end of this process can end the tmux server, with
+every session. When a C<run-shell> job of a hook of yours still runs for that
+command, and then prints something or fails, tmux reports that to a command
+that is gone, and crashes
+(L<cmd-run-shell.c|https://github.com/tmux/tmux/blob/3.7c/cmd-run-shell.c#L78-L105>,
+L<cmd_run_shell_callback|https://github.com/tmux/tmux/blob/3.7c/cmd-run-shell.c#L246-L294>).
+This applies to every command a program method sends, not only to one hook.
+The library's own defaults never stop a tmux client: without an explicit
+C<timeout> in L</new>, chained and record commands wait up to 60 seconds and
+then leave the client to finish; without an explicit C<max_output>, excess
+output is discarded without closing the pipe. The command that removes a
+program's pane is never stopped even under explicit limits, as
+L</close_program> describes. Under an explicit limit, give C<timeout> in L</new>
+more time than such a job takes, or keep the job silent and let it exit with 0.
+
+A failure after the pane exists removes it and rethrows. The placeholder bears
+a mark of its own, so the pane is found even when tmux cuts its answer off, as
+it does from 3.7 when a format takes more than 100 ms
+(L<format.c|https://github.com/tmux/tmux/blob/3.7/format.c#L124-L125>), or
+gives none before the command timeout. The pane stays when tmux does not
+answer the removal either. A daemon that takes the socket during the start
+throws L<LibTmux::X/StaleReference>, and its panes are left alone.
+
+Signal handlers of yours do not run during the start, and run right after it.
+When one of them dies, the pane is removed and its exception rethrown. Once you
+have the handle the pane is yours to close. A signal without a handler, or a
+handler that calls C<exit>, ends this process and can leave the pane.
+
+    my $program = $server->start_program(command => ['make', 'test']);
+
+versionadded: 0.004
+
+=head2 poll_program
+
+C<poll_program(program =E<gt> Program)>.
+
+Return how the L<LibTmux::Program> ended, or C<undef> while it still runs.
+The answer is a hash reference with C<exit_code>, C<signal> and
+C<signal_name>. An ordinary exit sets C<exit_code> and leaves the signal keys
+C<undef>; a program ended by a signal sets C<signal> to its number and
+C<signal_name> to its name without C<SIG>, and leaves C<exit_code> C<undef>.
+A program that closed its terminal and still runs has not ended.
+
+Performs one read, and asks again when tmux cuts its answer off. A removed
+pane throws L<LibTmux::X/NoSuchTarget> and a restarted daemon throws
+L<LibTmux::X/StaleReference>. A daemon older than tmux 3.7 throws
+L<LibTmux::X/Unsupported>, here and in every method that takes a
+L<LibTmux::Program>, and the pane is left as it was.
+
+A pane in which somebody else ran C<respawn-pane> holds another process, whose
+exit is not the program's, or none after C<respawn-pane -E>. This method,
+L</wait_program>, L</capture_program> and L</close_program> then throw
+L<LibTmux::X/StaleReference> and leave the pane alone, and so does every later
+call with the handle, also once the other process has ended or the pane is gone.
+They compare the command and the process ID of the pane with those of the
+program.
+
+From 3.8 tmux forgets the ID when the process ends
+(L<format.c|https://github.com/tmux/tmux/blob/3.8/format.c#L2580-L2585>), so a
+respawn with the program's own command, or with none, is noticed there only by a
+call while the new process runs. Without such a call its exit and output are
+reported as the program's, and L</close_program> removes the pane. On 3.8 itself
+a pane emptied while the program runs still passes for the program's too, and
+the end reported is the program's own.
+
+The exit is exact, and the last output may still be on its way; give it time
+with L</wait_program>.
+
+    my $exit = $server->poll_program(program => $program);
+
+versionadded: 0.004
+
+=head2 wait_program
+
+C<wait_program(program =E<gt> Program, timeout =E<gt> seconds?)>.
+
+Poll the L<LibTmux::Program> until it ends and return the hash reference
+L</poll_program> describes. Without C<timeout> the wait has no deadline.
+C<timeout> is a number of seconds above zero and at most 86400; another value
+throws L<LibTmux::X/InvalidArgument>. When C<timeout> passes first the method
+throws L<LibTmux::X/Timeout> and leaves the program running, so wait again,
+call L</terminate_program>, or call L</close_program>.
+
+When the program has ended, tmux can still be reading what it left in its
+terminal. The wait returns once the terminal has closed, and at the latest half
+a second after it saw the exit, or at C<timeout>: a child of the program can
+keep the terminal open for as long as it runs. Under heavy load the end of the
+output can arrive later still.
+
+While a C<pipe-pane> is open on the pane, the wait gives it until C<timeout>, or
+30 seconds after the exit when there is none, to read the rest of the output.
+tmux drops what it has not read by then when the pane is removed. A child that
+keeps the terminal open delays the wait for as long, since tmux does not show
+which of the two it waits for.
+
+An exception from a signal handler of yours ends the wait and is rethrown.
+C<%SIG> holds another handler meanwhile, as L</run_program> describes.
+
+    my $exit = $server->wait_program(program => $program, timeout => 60);
+
+versionadded: 0.004
+
+=head2 capture_program
+
+C<capture_program(program =E<gt> Program, lines =E<gt> count?, max_bytes =E<gt> count?)>.
+
+Read the end of what the L<LibTmux::Program> printed and return a hash
+reference with C<output> and C<truncated>. C<output> holds UTF-8 octets of the
+rendered terminal screen from C<capture-pane -p -J>, not raw PTY bytes: at most
+the last C<lines> rows, default 2000 (requests above C<2**31 - 1> are clamped to
+C<INT_MAX>, because tmux ignores C<-S> below C<INT_MIN>,
+L<cmd-capture-pane.c|https://github.com/tmux/tmux/blob/3.3a/cmd-capture-pane.c#L136-L139>,
+L<3.7c|https://github.com/tmux/tmux/blob/3.7c/cmd-capture-pane.c#L196-L200>),
+and at most the last C<max_bytes> octets, default 1 MiB, starting at a row when
+one fits. Blank rows after the last text are dropped. C<truncated> is true when
+rows or octets were left out, and when the program left the terminal on its
+alternate screen, which covers the last rows printed before it. What a program
+showed there is gone once it leaves that screen, and nothing tells so.
+
+What C<capture-pane -p -J> keeps and drops:
+
+=over 4
+
+=item SGR, OSC, and DCS sequences: dropped (C<-e> is not passed, so
+C<GRID_STRING_WITH_SEQUENCES> is off,
+L<cmd-capture-pane.c|https://github.com/tmux/tmux/blob/3.7c/cmd-capture-pane.c#L232-L240>).
+
+=item Invalid UTF-8 bytes (such as C<0xff>): replaced with U+FFFD
+(C<\xef\xbf\xbd>) by tmux
+(L<input.c|https://github.com/tmux/tmux/blob/3.7c/input.c#L783-L793>,
+L<3.8|https://github.com/tmux/tmux/blob/3.8/input.c#L783-L793>).
+
+=item Wide CJK characters and combining marks: preserved as UTF-8 bytes;
+padding cells for wide glyphs are skipped
+(L<grid.c|https://github.com/tmux/tmux/blob/3.7c/grid.c#L1118-L1119>).
+
+=item Bare carriage return (C<\r>) and cursor controls (C<\x08>, C<\x0b>,
+C<\x0c>): interpreted by tmux's terminal emulator as cursor movement (C<\r>
+overwrites the current row) rather than emitted verbatim in the grid.
+
+=item Tabs: preserved as C<\t>
+(L<grid.c|https://github.com/tmux/tmux/blob/3.7c/grid.c#L1129-L1135>).
+
+=item Trailing spaces: preserved, because C<-J> omits
+C<GRID_STRING_TRIM_SPACES>
+(L<cmd-capture-pane.c|https://github.com/tmux/tmux/blob/3.7c/cmd-capture-pane.c#L232-L240>).
+
+=item Wrapped rows: joined into one logical line, so a history of long lines
+gives fewer than C<lines>.
+
+=item Byte cuts (C<max_bytes>): when a cut lands inside a line, leading UTF-8
+continuation bytes (C<0x80>-C<0xbf>) are dropped so the slice is codepoint-safe
+(not grapheme-safe: a cut can land between a base character and a combining
+mark).
+
+=back
+
+tmux first sends all rows that C<lines> asks for, and C<max_bytes> cuts them
+here. When they exceed C<max_output> of L</new>, 8 MiB by default, the method
+throws L<LibTmux::X/OutputLimit>, and L</run_program> does too, without the exit
+it has read. Raise C<max_output> along with C<lines>.
+
+C<truncated> is also true when the program has ended and tmux has not yet read
+its terminal empty: the end of the output can then be missing. A child that
+prints without a pause keeps it so.
+
+Rows that scrolled past the C<history-limit> of the pane are gone, and so are
+rows that somebody, or the program, cleared from the history. C<truncated> is
+true when that can have happened, and always for a pane that keeps no history.
+
+From 3.8 tmux counts the rows it drops, and how often the history was cleared
+or wrapped to another width
+(L<tmux.1|https://github.com/tmux/tmux/blob/3.8/tmux.1#L7357-L7362>). It counts
+the last two as one, so once rows have scrolled, a pane whose width changes, as
+when a client with another terminal attaches, reads as truncated too.
+
+tmux 3.7 counts nothing and drops a tenth of a full history at a time
+(L<grid.c|https://github.com/tmux/tmux/blob/3.7/grid.c#L384-L445>). There
+C<truncated> is true when the history can have been filled to more than nine
+tenths at the size and limit the pane started with. It stays false for a
+history that somebody cleared, and for one that dropped rows only while the
+pane was narrower, or its limit lower, than at the start.
+
+No release tells every loss. When the pane gets lower, as when a client with a
+smaller terminal attaches, tmux first deletes the rows below the cursor, and it
+counts neither those nor the ones it then moves to the history
+(L<screen.c|https://github.com/tmux/tmux/blob/3.7/screen.c#L409-L434>).
+
+What a hook of yours on C<capture-pane> prints is in C<output>.
+
+The read works while the program runs and after it exits, until
+L</close_program>.
+
+What a child of the program prints is in C<output> too, as far as tmux has read
+it by then.
+
+The end of a program's output can be missing when the program exits right
+after writing, and no tmux release that runs a program rules it out. In two
+counts of 1,000 runs on each of tmux 3.7, 3.7c and 3.8, on a busy Linux host, a
+program that printed 5,000 lines and exited lost the end 9 to 33 times, and in
+some of those runs nearly all of its output. Where every line matters, have
+the program write to a file.
+
+tmux closes the pane's terminal when it collects the program
+(L<server-fn.c|https://github.com/tmux/tmux/blob/3.7/server-fn.c#L325-L334>),
+after it has looked for output still pending there
+(L<window.c|https://github.com/tmux/tmux/blob/3.7/window.c#L372-L384>). tmux
+3.7 is the first release that looks on every pane
+(L<CHANGES|https://github.com/tmux/tmux/blob/3.7/CHANGES?plain=1#L50>);
+before it the end is often lost, which is why these methods need 3.7. The exit
+code and signal that L</wait_program> reports are exact.
+
+    my $screen = $server->capture_program(program => $program, lines => 50);
+
+versionadded: 0.004
+
+=head2 terminate_program
+
+C<terminate_program(program =E<gt> Program, signal =E<gt> name?)>.
+
+Send a signal, C<TERM> by default, to the process the L<LibTmux::Program>
+started, and return true. Return false without signalling when the program has
+already ended, and false when its process is gone by the time the signal is
+sent. The signal goes to that one process on this host, not to its children,
+and the pane stays; follow with L</wait_program> to read how the program
+ended. An unknown signal name throws L<LibTmux::X/InvalidArgument>.
+
+The process is the one tmux started, by the ID and start time recorded then,
+not what the pane holds now. So a program that closed its terminal is still
+signalled, and a process that somebody else put in the pane, or that got the
+ID later, never is. In a pane that somebody else respawned a program that still
+runs is signalled as well; when it is gone, or F</proc> does not show it, the
+method throws L<LibTmux::X/StaleReference>, as L</poll_program> does.
+
+The start time comes from F</proc>, and the tmux server compares its PID
+namespace with ours in an C<if-shell> job. When F</proc> does not show the
+processes of this tmux server, as for a daemon in another container, the method throws
+L<LibTmux::X/Transport> and signals nothing. A signal the system refuses to
+deliver, as for a process that now runs as another user, throws
+L<LibTmux::X/Transport> too.
+
+    $server->terminate_program(program => $program, signal => 'INT');
+
+versionadded: 0.004
+
+=head2 close_program
+
+C<close_program(program =E<gt> Program)>.
+
+Remove the pane L</start_program> created. A window or session that held only
+that pane goes with it; nothing else is touched. Closing twice is safe: a pane
+that is already gone, with or without the daemon generation that held it,
+returns C<undef>.
+
+Removing the pane does not end every program. tmux sends no signal: it closes
+the pane's terminal
+(L<window.c|https://github.com/tmux/tmux/blob/3.7/window.c#L1096-L1103>), and
+the system then sends C<HUP> to the program. A program that ignores C<HUP>
+keeps running without a terminal, and nothing here reports it. To be sure a
+program is gone, call L</terminate_program> with C<signal =E<gt> 'KILL'> and
+then L</wait_program> before closing. This holds for a program that has closed
+its terminal too.
+
+Removing the pane also drops the output that a C<pipe-pane> on it has not read
+yet, which cuts a log. L</wait_program> gives the pipe time.
+
+The tmux command that removes the pane is never stopped, so a hook of yours that
+it sets off can take its time and print. When that takes longer than the command
+timeout of L</new>, the method looks for the pane and returns when it is gone. A
+pane that is still there throws L<LibTmux::X/Timeout>, and tmux can remove it
+later. The commands that read the pane before are stopped at the timeout, which
+can end tmux 3.7 to 3.7c as L</start_program> describes.
+
+A pane that somebody else respawned is not removed and throws
+L<LibTmux::X/StaleReference>, as L</poll_program> describes.
+
+    $server->close_program(program => $program);
+
+versionadded: 0.004
+
+=head2 run_program
+
+C<run_program(command =E<gt> arrayref, timeout =E<gt> seconds?, lines =E<gt> count?, max_bytes =E<gt> count?, session =E<gt> SessionE<verbar>session_id?, cwd =E<gt> path?, environment =E<gt> hashref?, width =E<gt> columns?, height =E<gt> rows?)>.
+
+Start a program as L</start_program> does, wait as L</wait_program> does, read
+its output as L</capture_program> does, and always remove its pane as
+L</close_program> does. Return one hash reference with C<exit_code>,
+C<signal>, C<signal_name>, C<output>, C<truncated> and C<cleanup_error>. The
+last is C<undef>, or the exception of a removal that failed: the other values
+hold all the same, and the pane can still be there.
+
+A failure, including L<LibTmux::X/Timeout> when C<timeout> passes, is rethrown
+after the pane is removed, or after that failed too, which is not reported then.
+Removing the pane ends a program that outlives its timeout only
+as L</close_program> describes: one that ignores C<HUP> keeps running.
+
+An exception from a signal handler of yours ends the wait and is rethrown in
+the same way. Handlers run during the wait, and not while the pane is created or
+removed: a signal that arrives then is delivered right after. A C<Ctrl-C> that
+reaches the whole process group does not stop the removal. C<%SIG> holds
+another handler until the method returns, and then yours again, or the one that
+your handler set in the meantime. A signal without a handler, or a handler that
+calls C<exit>, ends this process and leaves the pane.
+
+C<output> can lack the end of the output of a program that exits right after
+writing, and at times nearly all of it, as L</capture_program> explains.
+C<exit_code>, C<signal> and C<signal_name> are exact.
+
+Defaults, limits, and errors across the program methods:
+
+=over 4
+
+=item C<lines>: default 2000, positive integer, clamped to C<2**31 - 1> in C<-S>.
+
+=item C<max_bytes>: default 1 MiB (1048576), positive integer.
+
+=item C<timeout> (wait/run): default none (no deadline), positive decimal seconds up to 86400.
+
+=item Poll interval: starts at 10 ms (5 ms async), doubles to 200 ms.
+
+=item Initial pane size: tmux's default (80x24 unless configured) when C<width>/C<height> are omitted.
+
+=item C<environment>: POSIX identifier names only, NUL-free scalars; values appear in C<ps>, pane metadata, and C<tmux show-messages>.
+
+=item Platform: Linux x86-64 only (uses C</proc> for PID start times and PID namespace checks); Windows/ConPTY and other OSes are unqualified.
+
+=item Errors: C<Unsupported> (below tmux 3.7), C<InvalidArgument> (bad options/names/signals), C<NoSuchTarget> (pane gone), C<NoServer> (daemon gone), C<StaleReference> (restarted daemon or respawned/emptied pane), C<Timeout>, C<OutputLimit>, C<Transport> (foreign PID namespace or signal error).
+
+=back
+
+    my $result = $server->run_program(command => ['sh', '-c', 'exit 7']);
+    say $result->{exit_code};
+
+versionadded: 0.004
 
 =head2 kill_pane
 
