@@ -706,6 +706,28 @@ sub respawned ($server, $root, $version) {
     eventually(sub { asked($server, $again, '#{pane_dead_status}') eq '42' },
         'the exit of the replacement');
     $refused->($again, 'ended after it was noticed', 'terminate');
+
+    # Once a handle is already marked lost, terminate_program must throw
+    # StaleReference immediately without running _local_op (zero tmux calls).
+    my $sent = 0;
+    my $t0   = time;
+    $server->cmd('set-hook', '-g', 'after-display-message',
+        "run-shell 'sleep 1'");
+    my $lost_err;
+    try {
+        answered(
+            sub ($argv, $send) { $sent++; return $send->() },
+            sub { $server->terminate_program(program => $again) }
+        );
+    }
+    catch ($caught) { $lost_err = ref $caught }
+    my $took = time - $t0;
+    $server->cmd('set-hook', '-gu', 'after-display-message');
+    T2->is(
+        [$lost_err,                    $sent, $took < 0.5],
+        ['LibTmux::X::StaleReference', 0,     true],
+        'terminate_program on an already-lost handle sends zero tmux commands'
+    );
     $remove->($again);
 
     # The pane is respawned between the check and the command. tmux can name no

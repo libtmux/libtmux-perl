@@ -162,6 +162,7 @@ sub _supervise ($args, $alive_r, $result_w) {
             $SIG{$name} = 'IGNORE';
             $SIG{$name} = 'DEFAULT' unless $was eq 'IGNORE';
         }
+        $old->delset(SIGCHLD) if $args->{_unblock_chld};
         POSIX::sigprocmask(SIG_SETMASK, $old)
             // $fail->("restore program signal mask: $!");
         syswrite($exec_w, 'G') == 1 or _exit(127);
@@ -209,6 +210,10 @@ sub _supervise ($args, $alive_r, $result_w) {
     my $deadline = _now() + $args->{timeout};
     my $terminate =
         sub ($signal) { kill $signal, ($group_ready ? -$pid : $pid) };
+    my $set_reason = sub ($new) {
+        $reason = $new
+            if !$reason || ($reason eq 'OutputLimit' && $args->{_drain});
+    };
 
     while (!$done || keys %stream || !$group_complete) {
         my $waited = waitpid($pid, WNOHANG);
@@ -237,9 +242,7 @@ sub _supervise ($args, $alive_r, $result_w) {
                 $reason //= 'Transport' unless $group_complete;
             }
         }
-        $reason = 'Timeout'
-            if $now >= $deadline
-            && (!$reason || ($reason eq 'OutputLimit' && $args->{_drain}));
+        $set_reason->('Timeout') if $now >= $deadline;
         my $drain = $reason && $reason eq 'OutputLimit' && $args->{_drain};
 
         # Some commands must not be stopped once they run. This process ends
@@ -281,11 +284,8 @@ sub _supervise ($args, $alive_r, $result_w) {
                 if !defined($n)
                 && ($! == EAGAIN || $! == EWOULDBLOCK || $! == EINTR);
             if ($fd == fileno($alive_r)) {
-                $reason = 'Cancelled'
-                    if !$n
-                    && (!$reason
-                    || ($reason eq 'OutputLimit' && $args->{_drain}));
-                $reads->remove($fh) unless $n;
+                $set_reason->('Cancelled') unless $n;
+                $reads->remove($fh)        unless $n;
                 next;
             }
             if (
@@ -296,9 +296,7 @@ sub _supervise ($args, $alive_r, $result_w) {
                 || ($args->{_cancel_r} && $fd == fileno($args->{_cancel_r}))
                 )
             {
-                $reason = 'Cancelled'
-                    if !$reason
-                    || ($reason eq 'OutputLimit' && $args->{_drain});
+                $set_reason->('Cancelled');
                 $reads->remove($fh);
                 next;
             }
@@ -310,10 +308,8 @@ sub _supervise ($args, $alive_r, $result_w) {
                 else {
                     for (my $offset = 0 ; $offset < $n ; $offset += 128) {
                         my $signal = unpack('L<', substr($chunk, $offset, 4));
-                        $reason = 'Cancelled'
-                            if ($signal == SIGINT || $signal == SIGTERM)
-                            && (!$reason
-                            || ($reason eq 'OutputLimit' && $args->{_drain}));
+                        $set_reason->('Cancelled')
+                            if $signal == SIGINT || $signal == SIGTERM;
                     }
                 }
                 next;
@@ -347,12 +343,6 @@ sub _supervise ($args, $alive_r, $result_w) {
                     else                           { $reason //= 'Spawn' }
                 }
                 close $go_w if defined fileno($go_w);
-            }
-            if (
-                length($data{stdout}) + length($data{stderr}) >
-                $args->{max_output})
-            {
-                $reason //= 'OutputLimit';
             }
         }
         for my $fh (@$ready_w) {
@@ -434,6 +424,8 @@ The tmux command with which L<LibTmux::Server/close_program> removes a pane is
 the exception: once it runs, a timeout, a cancellation or parent death ends only
 the wait for it, and it finishes on its own. Library default timeouts and output
 limits in L<LibTmux::Server> likewise never stop a running tmux client.
+L<LibTmux::Server> also unblocks C<SIGCHLD> before running tmux so a newly
+started daemon can reap pane exits even when the caller blocks C<SIGCHLD>.
 
 Owned supervisor and command branches close unrelated inherited descriptors
 through Linux C</proc/self/fd>, preserving the caller's handles. Native

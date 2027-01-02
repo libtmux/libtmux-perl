@@ -32,8 +32,8 @@ sub new ($class, %args) {
             || !length($args{$key})
             || $args{$key} =~ /\0/;
     }
-    my $default_timeout    = !exists $args{timeout};
-    my $default_max_output = !exists $args{max_output};
+    my $default_timeout    = !defined $args{timeout};
+    my $default_max_output = !defined $args{max_output};
     %args = LibTmux::Transport->_configuration(%args);
     $args{env} = {%{$args{env}}};
     if (!exists($args{socket_name}) && !exists($args{socket_path})) {
@@ -89,10 +89,11 @@ sub _prefix ($self) {
 
 sub _process_op ($self, $argv, %options) {
     LibTmux::Operation->request(
-        argv       => $argv,
-        timeout    => $self->{timeout},
-        max_output => $self->{max_output},
-        env        => {%{$self->{env}}},
+        argv          => $argv,
+        timeout       => $self->{timeout},
+        max_output    => $self->{max_output},
+        env           => {%{$self->{env}}},
+        _unblock_chld => true,
         %options
     );
 }
@@ -557,9 +558,7 @@ sub _target_op ($self, $kind, $target) {
 }
 
 sub _pane_command ($args) {
-    LibTmux::X::InvalidArgument->throw(
-        message => 'command and shell_command are exclusive')
-        if exists($args->{command}) && exists($args->{shell_command});
+    _check_command($args);
     if (exists $args->{shell_command}) {
         LibTmux::X::InvalidArgument->throw(
             message => 'shell_command must be a NUL-free string')
@@ -570,14 +569,6 @@ sub _pane_command ($args) {
     }
     return () unless exists $args->{command};
     my $argv = $args->{command};
-    LibTmux::X::InvalidArgument->throw(
-        message => 'command must be a nonempty literal argument array')
-        unless ref($argv) eq 'ARRAY' && @$argv;
-    for (@$argv) {
-        LibTmux::X::InvalidArgument->throw(
-            message => 'command arguments must be NUL-free scalars')
-            if !defined($_) || ref($_) || /\0/;
-    }
     return ($^X, '-e', 'exec {$ARGV[0]} @ARGV or exit 127', '--', $argv->[0])
         if @$argv == 1;
     return @$argv;
@@ -1053,8 +1044,25 @@ sub _undo_op ($self, $holder, $error) {
     )->then($fail)->catch($fail);
 }
 
+sub _check_command ($args) {
+    LibTmux::X::InvalidArgument->throw(
+        message => 'command and shell_command are exclusive')
+        if exists($args->{command}) && exists($args->{shell_command});
+    return unless exists $args->{command};
+    my $argv = $args->{command};
+    LibTmux::X::InvalidArgument->throw(
+        message => 'command must be a nonempty literal argument array')
+        unless ref($argv) eq 'ARRAY' && @$argv;
+    for (@$argv) {
+        LibTmux::X::InvalidArgument->throw(
+            message => 'command arguments must be NUL-free scalars')
+            if !defined($_) || ref($_) || /\0/;
+    }
+    return;
+}
+
 sub _start_program_op ($self, %args) {
-    _pane_command(\%args);
+    _check_command(\%args);
     my @command = _program_command($args{command}, $args{environment} // {});
     LibTmux::X::InvalidArgument->throw(
         message => 'width and height need a new session; omit session')
@@ -1434,15 +1442,17 @@ sub _prepare ($self, $name, %args) {
         LibTmux::X::InvalidArgument->throw(
             message => 'signal must be a signal name such as TERM')
             unless $signal && defined $known;
-        my $program = $args{program};
-        my $process = $program->{process};
-        my $foreign = sub ($row) {
+        my $program      = $args{program};
+        my $already_lost = $program->{lost};
+        my $process      = $program->{process};
+        my $foreign      = sub ($row) {
             _own_row($row);
             LibTmux::X::Transport->throw(message =>
                     '/proc does not show the processes of this tmux server');
         };
         return $self->_program_op($program)->then(
             sub ($row) {
+                _own_row($row) if $already_lost;
                 my $gone = sub { _own_row($row); return false };
                 return false
                     if !$row->{respawned} && LibTmux::Program::_exit($row);
@@ -2254,8 +2264,13 @@ else neither C<-S> nor C<-L> is passed so tmux uses its default socket. Empty
 or whitespace-only values count as unset; other values are used untrimmed, and
 relative socket paths resolve against the current directory at construction.
 Defaults are executable C<tmux>, timeout 5 seconds, and an 8 MiB combined
-retained-output limit. C<env> is copied; child processes clear C<TMUX> and
-C<TMUX_PANE>. Invalid configuration throws L<LibTmux::X/InvalidArgument>.
+retained-output limit. When C<timeout> is omitted or C<undef>, the library
+never stops a running tmux client and waits up to 60 seconds for chained and
+program record commands before leaving the client to finish. When C<max_output>
+is omitted or C<undef>, excess output is discarded while draining so the client
+is not stopped. C<env> is copied; child processes clear C<TMUX> and
+C<TMUX_PANE>, and unblock C<SIGCHLD> so a new tmux daemon can reap pane exits.
+Invalid configuration throws L<LibTmux::X/InvalidArgument>.
 
     my $server = LibTmux::Server->new(socket_name => 'application');
 
@@ -2555,7 +2570,11 @@ array is the program and its arguments exactly as given: no shell reads them,
 so spaces, C<$>, empty strings and a trailing C<;> arrive unchanged, and a
 one-element array runs that executable with no arguments. Without C<session>
 the pane is the only one of a new detached session, which C<width> and
-C<height> size; with C<session> it is a new window of that session.
+C<height> size; with C<session> it is a new window of that session. C<cwd>
+sets the starting directory passed to tmux; if C<chdir> fails, tmux falls back
+to the home directory and then C</>
+(L<spawn.c|https://github.com/tmux/tmux/blob/3.7c/spawn.c#L382-L387>,
+L<3.8|https://github.com/tmux/tmux/blob/3.8/spawn.c#L469-L474>).
 
 tmux executes the program itself, so nothing else writes to its terminal.
 C</usr/bin/env> starts it instead when the array has one element, which tmux
@@ -2611,7 +2630,8 @@ a cancelled Future or the end of this process can end the tmux server, with
 every session. When a C<run-shell> job of a hook of yours still runs for that
 command, and then prints something or fails, tmux reports that to a command
 that is gone, and crashes
-(L<cmd-run-shell.c|https://github.com/tmux/tmux/blob/3.7c/cmd-run-shell.c#L78-L105>).
+(L<cmd-run-shell.c|https://github.com/tmux/tmux/blob/3.7c/cmd-run-shell.c#L78-L105>,
+L<cmd_run_shell_callback|https://github.com/tmux/tmux/blob/3.7c/cmd-run-shell.c#L246-L294>).
 This applies to every command a program method sends, not only to one hook.
 The library's own defaults never stop a tmux client: without an explicit
 C<timeout> in L</new>, chained and record commands wait up to 60 seconds and
@@ -2742,8 +2762,9 @@ L<3.8|https://github.com/tmux/tmux/blob/3.8/input.c#L783-L793>).
 padding cells for wide glyphs are skipped
 (L<grid.c|https://github.com/tmux/tmux/blob/3.7c/grid.c#L1118-L1119>).
 
-=item Bare carriage return (C<\r>): overwrites the current row in the screen
-grid before capture.
+=item Bare carriage return (C<\r>) and cursor controls (C<\x08>, C<\x0b>,
+C<\x0c>): interpreted by tmux's terminal emulator as cursor movement (C<\r>
+overwrites the current row) rather than emitted verbatim in the grid.
 
 =item Tabs: preserved as C<\t>
 (L<grid.c|https://github.com/tmux/tmux/blob/3.7c/grid.c#L1129-L1135>).
@@ -2756,8 +2777,9 @@ C<GRID_STRING_TRIM_SPACES>
 gives fewer than C<lines>.
 
 =item Byte cuts (C<max_bytes>): when a cut lands inside a line, leading UTF-8
-continuation bytes (C<0x80>-C<0xbf>) are dropped so the slice does not start
-mid-codepoint.
+continuation bytes (C<0x80>-C<0xbf>) are dropped so the slice is codepoint-safe
+(not grapheme-safe: a cut can land between a base character and a combining
+mark).
 
 =back
 

@@ -176,6 +176,19 @@ LibTmuxFixture->run(
             'cwd, environment and geometry reach the program'
         );
 
+        my $raw_arg = $server->run_program(
+            command => [
+                $^X, '-e', 'print unpack("H*", $ARGV[0]), "\n"; ' . $drawn,
+                "\xff\xfe"
+            ],
+            timeout => 10
+        );
+        T2->is(
+            [$raw_arg->@{qw(exit_code output)}],
+            [0, "fffe\n"],
+            'non-UTF-8 argv bytes arrive unchanged at the program'
+        );
+
         # tmux and env start a program, so a locale that is not installed and
         # a module Perl cannot load reach the program and change nothing.
         my %hostile = (LC_ALL => 'xx_XX.UTF-8', PERL5OPT => '-MNoSuchModule');

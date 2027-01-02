@@ -26,7 +26,7 @@ LibTmuxFixture->run(
             config_file => '/dev/null',
             executable  => LibTmuxFixture->test_tmux
         );
-        for my $job ('sleep 2; echo saved', 'sleep 2; exit 1') {
+        for my $job ('sleep 1.8; echo saved', 'sleep 1.8; exit 1') {
             $sync->cmd('set-hook', '-g', 'after-set-option',
                 "run-shell '$job'");
             my $run = $loop->await(
@@ -45,6 +45,27 @@ LibTmuxFixture->run(
         }
         $loop->await($async->close);
         $sync->cmd('set-hook', '-gu', 'after-set-option');
+
+        # After IO::Async::Loop::Ppoll runs (leaving SIGCHLD blocked), a sync
+        # LibTmux::Server starting a fresh daemon must still reap pane exits.
+        my $fresh = LibTmux::Server->new(
+            socket_path => "$root/after-async",
+            config_file => '/dev/null',
+            executable  => LibTmuxFixture->test_tmux,
+            timeout     => 5
+        );
+        my $ran;
+        try {
+            $ran = $fresh->run_program(
+                command => ['/bin/sh', '-c', 'echo ok; exit 7'],
+                timeout => 5
+            );
+        }
+        catch ($error) { $ran = {exit_code => "$error"} }
+        try { $fresh->kill_server } catch ($ignored) {
+        }
+        T2->is($ran->{exit_code}, 7,
+            'sync daemon started after Async::Server still reaps pane exit');
     },
     timeout => 5
 );
